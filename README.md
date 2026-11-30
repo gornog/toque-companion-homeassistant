@@ -1,10 +1,14 @@
-# Toque Companion for Home Assistant
+# <sub><img src="https://raw.githubusercontent.com/gornog/toque-companion-homeassistant/main/custom_components/toque_companion/brand/icon.png" width="36" alt="Toque Companion"></sub> Toque Companion for Home Assistant
 
-[![Validate](https://github.com/gornog/toque-companion-homeassistant/actions/workflows/validate.yml/badge.svg)](https://github.com/gornog/toque-companion-homeassistant/actions/workflows/validate.yml)
+[![HACS Default](https://img.shields.io/badge/HACS-Default-41BDF5.svg?style=for-the-badge&logo=homeassistantcommunitystore&logoColor=white)](https://github.com/hacs/default)
+[![GitHub Release](https://img.shields.io/github/v/release/gornog/toque-companion-homeassistant?style=for-the-badge&logo=github)](https://github.com/gornog/toque-companion-homeassistant/releases/latest)
+[![Validate](https://img.shields.io/github/actions/workflow/status/gornog/toque-companion-homeassistant/validate.yml?branch=main&label=Validate&style=for-the-badge&logo=githubactions&logoColor=white)](https://github.com/gornog/toque-companion-homeassistant/actions/workflows/validate.yml)
+[![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2026.3%2B-41BDF5.svg?style=for-the-badge&logo=home-assistant&logoColor=white)](https://www.home-assistant.io/)
+[![License](https://img.shields.io/github/license/gornog/toque-companion-homeassistant?style=for-the-badge)](LICENSE)
 
 Custom Home Assistant integration for **stock official [Toque](https://github.com/Wuki60/MrCuisineVibeConnect) (v0.10.0+)** on the Lidl **Monsieur Cuisine Connect** (`SKMC 1100` / `SKMC 1200`) and **Monsieur Cuisine Smart**, using the official **Toque Compagnon v1** local HTTP API (`port 8088`).
 
-*Français : intégration Home Assistant pour **Toque officiel (v0.10.0+)** utilisant l’API locale officielle **Toque Compagnon v1** (port `8088`). Surveillance complète en temps réel + commandes sûres **Pause**, **Arrêter** et **Tare** uniquement — sans fork firmware, sans broker MQTT.*
+*Français : intégration Home Assistant pour **Toque officiel (v0.10.0+)** utilisant l’API locale officielle **Toque Compagnon v1** (port `8088`). Surveillance complète en temps réel, 3 modes de contrôle (Lecture seule / Commandes sûres par défaut / Contrôle complet) et détection automatique du verrouillage lecture seule sur le robot - sans fork firmware, sans broker MQTT.*
 
 ---
 
@@ -22,13 +26,15 @@ Official Toque **0.10.0** introduced **Toque Compagnon** directly in the stock r
 
 ## Prerequisites
 
-- A Monsieur Cuisine running **official Toque v0.10.0 or newer** (`protocol: 1` verified on `v0.10.0` and `v0.11.0`; automatic mDNS `_toque._tcp` discovery requires **v0.11.0+**).
+- A Monsieur Cuisine running **official Toque v0.10.0 or newer** (`protocol: 1` verified on `v0.10.0` - `v0.13.0`; mDNS `_toque._tcp` requires **v0.11.0+**, `weightValid`/`heating`/`suspendedSession`/read-only/auto-rename require **v0.12.0+**, and `job.ferment`/deep sleep require **v0.13.0+**).
 - Home Assistant **2026.3.0+** (tested against Home Assistant OS `2026.11.2`).
 - Robot and Home Assistant on the **same local network**.
 
 ---
 
 ## Installation
+
+[![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=gornog&repository=toque-companion-homeassistant&category=integration)
 
 **Toque Companion** is listed in the default **Home Assistant Marketplace** (HA 2026.11+) and **HACS** (HA 2026.3 - 2026.10) catalog.
 
@@ -65,11 +71,13 @@ Copy `custom_components/toque_companion` into your Home Assistant `config/custom
 
 ## Pairing & Configuration
 
+[![Open your Home Assistant instance and start setting up a new integration.](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=toque_companion)
+
 > **Note:** Toque's Companion HTTP server (port `8088`) only listens while the pairing screen is open or at least one client is already paired. A refused connection before pairing is normal.
 
 1. On the robot, open **Réglages › Téléphone › Appairer un téléphone** (*Settings › Phone › Pair a phone*).
    - The robot opens a temporary **6-digit code** (and QR code) valid for **2 minutes** (locked after 5 wrong attempts; up to 8 paired clients).
-   - **Automatic discovery (Toque v0.11.0+)**: While pairing is open or a client is paired, Toque announces `_toque._tcp` on your Wi-Fi network. Home Assistant detects the robot automatically under **Settings › Devices & services**—just click **Configure** and enter the 6-digit code.
+   - **Automatic discovery (Toque v0.11.0+)**: While pairing is open or a client is paired, Toque announces `_toque._tcp` on your Wi-Fi network. Home Assistant detects the robot automatically under **Settings › Devices & services** - just click **Configure** and enter the 6-digit code.
 2. Or configure manually: click **Set up** from Marketplace (or **Settings › Devices & services › Add integration › Toque Companion**) and enter either:
    - The robot's **local IPv4 address**, port (`8088`), and **6-digit pairing code**, **or**
    - The full **QR pairing text** (`toque://pair?v=1&h=...&p=8088&s=...&r=...`).
