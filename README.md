@@ -75,8 +75,8 @@ Copy `custom_components/toque_companion` into your Home Assistant `config/custom
    - The full **QR pairing text** (`toque://pair?v=1&h=...&p=8088&s=...&r=...`).
    - **Control mode** (can be changed anytime via **Reconfigure**):
      - **Read-only**: exposes sensors and events only; no control buttons created and all commands blocked.
-     - **Safe controls (default)**: exposes **Pause**, **Stop**, and **Tare scale** buttons only.
-     - **Full controls**: adds **Resume**, **Dismiss ended job**, **Stop guided recipe** buttons plus Home Assistant actions (`start_manual_cooking`, `adjust_cooking`, `send_recipe`, `remove_waiting_recipe`, `set_appearance`).
+     - **Safe controls (default)**: exposes **Pause**, **Stop**, and **Tare scale** buttons plus the `set_appearance` action.
+     - **Full controls**: adds **Resume**, **Dismiss ended job**, **Stop guided recipe** buttons plus Home Assistant actions (`start_manual_cooking`, `adjust_cooking`, `send_recipe`, `remove_waiting_recipe`).
 
    ![Pair Toque Companion configuration dialog](docs/images/config-pair-dialog.png)
 
@@ -125,13 +125,14 @@ Copy `custom_components/toque_companion` into your Home Assistant `config/custom
 - **Pause** (`pause`) - `POST /api/machine/pause`
 - **Stop** (`stop`) - `POST /api/machine/stop`
 - **Tare scale** (`tare`) - `POST /api/machine/tare`
+- **Action (`set_appearance`)** - `POST /api/robot/appearance` (changes accent color and/or theme when idle on Home screen)
 
 **Full controls (opt-in via Setup or Reconfigure):**
 
 - **Resume** (`resume`) - `POST /api/machine/resume`
 - **Dismiss ended job** (`clear`) - `POST /api/machine/clear`
 - **Stop guided recipe** (`stop_recipe`) - `POST /api/session/stop`
-- **Actions (`Developer Tools > Actions` / automations)**: `toque_companion.start_manual_cooking` (requires robot *Launch from phone* switch; returns `standby` error during Connect deep sleep), `toque_companion.adjust_cooking`, `toque_companion.send_recipe`, `toque_companion.remove_waiting_recipe`, `toque_companion.set_appearance`.
+- **Actions (`Developer Tools > Actions` / automations)**: `toque_companion.start_manual_cooking` (requires robot *Launch from phone* switch; returns `standby` error during Connect deep sleep), `toque_companion.adjust_cooking`, `toque_companion.send_recipe`, `toque_companion.remove_waiting_recipe`.
 
 Each button's availability tracks robot read-only state and `state.can.<action>.allowed`. Refusals (`403 read_only`, `409`) and timeouts (`504 timeout` / `504 no_answer`) are surfaced cleanly without automatic retries.
 

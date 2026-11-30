@@ -190,7 +190,7 @@
     },
     "set_appearance": {
       "name": "Set robot appearance",
-      "description": "Change the robot screen accent color and/or theme when idle on the Home screen (Full controls mode).",
+      "description": "Change the robot screen accent color and/or theme when idle on the Home screen (Safe or Full controls mode).",
       "fields": {
         "device_id": {
           "name": "Robot",

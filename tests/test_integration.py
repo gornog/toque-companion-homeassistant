@@ -94,7 +94,7 @@ async def test_safe_mode_entities_toque_013_fields_and_diagnostics(
         assert hass.states.get("button.monsieur_cuisine_connect_dismiss_ended_job") is None
         assert hass.states.get("button.monsieur_cuisine_connect_stop_guided_recipe") is None
 
-        # Safe mode blocks full-only services cleanly
+        # Safe mode blocks full-only services cleanly, but allows set_appearance
         with pytest.raises(HomeAssistantError):
             await hass.services.async_call(
                 DOMAIN,
@@ -102,6 +102,15 @@ async def test_safe_mode_entities_toque_013_fields_and_diagnostics(
                 {"seconds": 60, "temp_c": 0, "speed": 1},
                 blocking=True,
             )
+
+        await hass.services.async_call(
+            DOMAIN,
+            "set_appearance",
+            {"accent": "#4FC3F7", "theme": "light"},
+            blocking=True,
+        )
+        assert fake_robot.robot_accent == "#4FC3F7"
+        assert fake_robot.robot_theme == "light"
 
         # Press tare button
         await hass.services.async_call(
@@ -421,6 +430,13 @@ async def test_legacy_sensor_only_entry_blocks_commands(
         assert hass.states.get("button.monsieur_cuisine_connect_tare_scale") is None
         with pytest.raises(HomeAssistantError):
             await entry.runtime_data.async_machine_action("tare")
+        with pytest.raises(HomeAssistantError):
+            await hass.services.async_call(
+                DOMAIN,
+                "set_appearance",
+                {"theme": "dark"},
+                blocking=True,
+            )
         assert fake_robot.action_calls == []
     finally:
         assert await hass.config_entries.async_unload(entry.entry_id)

@@ -190,7 +190,7 @@
     },
     "set_appearance": {
       "name": "Modifier l’apparence du robot",
-      "description": "Change la couleur d’accentuation et/ou le thème du robot lorsqu’il est sur l’accueil (Contrôle complet).",
+      "description": "Change la couleur d’accentuation et/ou le thème du robot lorsqu’il est sur l’accueil (Commandes sûres ou Contrôle complet).",
       "fields": {
         "device_id": {
           "name": "Robot",

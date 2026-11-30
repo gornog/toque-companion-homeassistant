@@ -486,10 +486,10 @@ class ToqueCompanionCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def async_set_appearance(
         self, *, accent: str | None = None, theme: str | None = None
     ) -> None:
-        """Change robot accent color and/or theme (Full controls mode only)."""
+        """Change robot accent color and/or theme (Safe or Full controls mode)."""
         await self._execute_command(
             "set_appearance",
-            require_full=True,
+            require_full=False,
             call=lambda: self.client.set_appearance(accent=accent, theme=theme),
         )
 
