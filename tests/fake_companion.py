@@ -1,4 +1,4 @@
-"""Faithful local aiohttp fake Toque Companion v1 server for deterministic tests."""
+"""Faithful local aiohttp fake Toque Companion v1 (0.10.0 - 0.13.0) server for deterministic tests."""
 
 from __future__ import annotations
 
@@ -6,7 +6,6 @@ import asyncio
 from dataclasses import dataclass, field
 import hmac
 import secrets
-import time
 from typing import Any
 
 from aiohttp import web
@@ -22,18 +21,23 @@ class PairedClient:
     method: str = "code"
     paired_at: int = 1795340000000
     last_seen_at: int = 1795340000000
+    label: str = ""
+    read_only: bool = False
 
 
 @dataclass
 class FakeCompanionServer:
-    """In-memory Toque Companion v1 HTTP server implementing pairing, proof, long-poll, journal, and actions."""
+    """In-memory Toque Companion v1 HTTP server implementing 0.10 - 0.13 endpoints."""
 
     robot_id: str = "a1b2c3d4e5f6"
     robot_name: str = "Monsieur Cuisine Connect"
-    app_version: str = "0.10.0"
+    app_version: str = "0.13.0"
     model: str = "mc-connect"
     protocol: int = 1
     service: str = "toque-companion"
+
+    # Protocol behavior flags
+    supports_rename: bool = True
 
     # Pairing state
     pairing_code: str | None = None
@@ -50,6 +54,9 @@ class FakeCompanionServer:
     # Recorded telemetry for assertions
     seen_auth_headers: list[tuple[str, str, str | None]] = field(default_factory=list)
     action_calls: list[str] = field(default_factory=list)
+    recorded_requests: list[tuple[str, str, dict[str, Any] | None]] = field(
+        default_factory=list
+    )
     active_long_polls: int = 0
     max_concurrent_long_polls: int = 0
 
@@ -63,6 +70,8 @@ class FakeCompanionServer:
         self._runner: web.AppRunner | None = None
         self.host: str = "127.0.0.1"
         self.port: int = 0
+        self.robot_accent: str = "#FF8A3D"
+        self.robot_theme: str = "dark"
         self.machine: dict[str, Any] = {
             "link": "READY",
             "linkLabel": "Base prête",
@@ -81,16 +90,29 @@ class FakeCompanionServer:
             "motorOn": False,
             "heaterOn": False,
             "turbo": False,
+            "weightValid": True,
+            "heating": False,
         }
         self.job: dict[str, Any] | None = None
         self.session: dict[str, Any] | None = None
+        self.suspended_session: dict[str, Any] | None = None
         self.waiting: dict[str, Any] | None = None
         self.last_activity: dict[str, Any] | None = None
         self.can: dict[str, dict[str, Any]] = {
             "pause": {"allowed": False, "code": "nothing_running", "reason": "Aucun programme en cours"},
             "resume": {"allowed": False, "code": "not_paused", "reason": "Le programme n'est pas en pause"},
             "stop": {"allowed": False, "code": "nothing_running", "reason": "Aucun programme en cours"},
+            "adjust": {"allowed": False, "code": "nothing_running", "reason": "Aucun programme réglable"},
             "tare": {"allowed": True, "code": "", "reason": ""},
+            "sendRecipe": {"allowed": True, "code": "", "reason": ""},
+            "removeWaiting": {"allowed": False, "code": "no_waiting", "reason": "Aucune recette en attente"},
+            "start": {"allowed": True, "code": "", "reason": ""},
+            "clear": {"allowed": False, "code": "nothing_ended", "reason": "Aucun programme terminé"},
+            "favorite": {"allowed": True, "code": "", "reason": ""},
+            "stopRecipe": {"allowed": False, "code": "no_recipe", "reason": "Aucune recette en cours"},
+            "editRecipes": {"allowed": False, "code": "unsupported", "reason": ""},
+            "setAppearance": {"allowed": True, "code": "", "reason": ""},
+            "renamePhone": {"allowed": True, "code": "", "reason": ""},
         }
 
     # ------------------------------------------------------------------ lifecycle
@@ -104,6 +126,11 @@ class FakeCompanionServer:
         app.router.add_get("/api/state", self._handle_state)
         app.router.add_get("/api/journal", self._handle_journal)
         app.router.add_post("/api/machine/{action}", self._handle_machine)
+        app.router.add_post("/api/session/stop", self._handle_stop_recipe)
+        app.router.add_post("/api/waiting", self._handle_send_waiting)
+        app.router.add_delete("/api/waiting", self._handle_remove_waiting)
+        app.router.add_post("/api/robot/appearance", self._handle_appearance)
+        app.router.add_post("/api/phones/me", self._handle_rename_me)
         app.router.add_delete("/api/phones/me", self._handle_forget)
 
         self._runner = web.AppRunner(app)
@@ -135,11 +162,24 @@ class FakeCompanionServer:
             f"&s={self.pairing_secret}&r={self.robot_id}"
         )
 
-    def add_paired_client(self, token: str | None = None, phone_id: str | None = None) -> tuple[str, str]:
+    def add_paired_client(
+        self,
+        token: str | None = None,
+        phone_id: str | None = None,
+        *,
+        read_only: bool = False,
+        label: str = "",
+    ) -> tuple[str, str]:
         tok = token or secrets.token_hex(32)
         pid = phone_id or secrets.token_hex(4)
         num = len(self.phones) + 1
-        self.phones[pid] = PairedClient(id=pid, number=num, token_hash=sha256_hex(tok))
+        self.phones[pid] = PairedClient(
+            id=pid,
+            number=num,
+            token_hash=sha256_hex(tok),
+            read_only=read_only,
+            label=label,
+        )
         return tok, pid
 
     def bump_revision(self, new_revision: int | None = None) -> int:
@@ -198,6 +238,14 @@ class FakeCompanionServer:
     def _err(status: int, code: str, message: str) -> web.Response:
         return web.json_response({"error": {"code": code, "message": message}}, status=status)
 
+    @staticmethod
+    def _read_only_err() -> web.Response:
+        return FakeCompanionServer._err(
+            403,
+            "read_only",
+            "Ce téléphone est en lecture seule : les commandes se font sur le robot",
+        )
+
     def _robot_wire(self) -> dict[str, Any]:
         return {
             "id": self.robot_id,
@@ -206,20 +254,46 @@ class FakeCompanionServer:
             "language": "fr",
             "protocol": self.protocol,
             "model": self.model,
+            "accent": self.robot_accent,
+            "theme": self.robot_theme,
         }
 
     def _phone_wire(self, p: PairedClient) -> dict[str, Any]:
-        return {
+        default_name = f"Téléphone {p.number}"
+        wire: dict[str, Any] = {
             "id": p.id,
             "number": p.number,
-            "name": f"Téléphone {p.number}",
+            "name": p.label or default_name,
             "pairedAt": p.paired_at,
             "lastSeenAt": p.last_seen_at,
             "method": p.method,
         }
+        if p.label:
+            wire["label"] = p.label
+            wire["defaultName"] = default_name
+        if p.read_only:
+            wire["readOnly"] = True
+        return wire
+
+    def _can_for_phone(self, phone: PairedClient) -> dict[str, dict[str, Any]]:
+        if not self.supports_rename:
+            base = {k: dict(v) for k, v in self.can.items() if k != "renamePhone"}
+        else:
+            base = {k: dict(v) for k, v in self.can.items()}
+        if not phone.read_only:
+            return base
+        no = {
+            "allowed": False,
+            "code": "read_only",
+            "reason": "Ce téléphone est en lecture seule : les commandes se font sur le robot",
+        }
+        return {
+            k: (dict(v) if k == "renamePhone" else dict(no))
+            for k, v in base.items()
+        }
 
     def _state_wire(self, phone: PairedClient) -> dict[str, Any]:
-        return {
+        wire: dict[str, Any] = {
             "protocol": self.protocol,
             "revision": self.revision,
             "serverTime": self.server_time_ms,
@@ -227,13 +301,16 @@ class FakeCompanionServer:
             "me": self._phone_wire(phone),
             "machine": dict(self.machine),
             "job": dict(self.job) if self.job is not None else None,
-            "can": {k: dict(v) for k, v in self.can.items()},
+            "can": self._can_for_phone(phone),
             "session": dict(self.session) if self.session is not None else None,
             "waiting": dict(self.waiting) if self.waiting is not None else None,
             "last": dict(self.last_activity) if self.last_activity is not None else None,
             "journalSeq": self.journal_entries[0]["seq"] if self.journal_entries else 0,
             "limits": {"temperaturesC": [37, 60, 100, 120], "maxSpeed": 10},
         }
+        if self.session is None and self.suspended_session is not None:
+            wire["suspendedSession"] = dict(self.suspended_session)
+        return wire
 
     # ------------------------------------------------------------------ routes
 
@@ -342,7 +419,7 @@ class FakeCompanionServer:
                 try:
                     t1 = asyncio.create_task(my_ev.wait())
                     t2 = asyncio.create_task(rev_ev.wait())
-                    done, pending = await asyncio.wait(
+                    _done, pending = await asyncio.wait(
                         {t1, t2}, timeout=wait, return_when=asyncio.FIRST_COMPLETED
                     )
                     for t in pending:
@@ -364,12 +441,22 @@ class FakeCompanionServer:
         last_seq = self.journal_entries[0]["seq"] if self.journal_entries else 0
         return web.json_response({"lastSeq": last_seq, "entries": entries, "activities": []})
 
+    async def _read_optional_json(self, request: web.Request) -> dict[str, Any] | None:
+        raw = await request.read()
+        if not raw:
+            return None
+        return await request.json()
+
     async def _handle_machine(self, request: web.Request) -> web.Response:
         phone = self._authenticate(request)
         if phone is None:
             return self._err(401, "unauthorized", "Non appairé")
+        if phone.read_only:
+            return self._read_only_err()
         action = request.match_info["action"]
+        body = await self._read_optional_json(request)
         self.action_calls.append(action)
+        self.recorded_requests.append((request.method, request.path, body))
 
         if action in self.action_override:
             status, code, msg = self.action_override[action]
@@ -389,14 +476,147 @@ class FakeCompanionServer:
             self.job["state"] = "PAUSED"
             self.job["counting"] = False
             self.can["pause"] = {"allowed": False, "code": "nothing_running", "reason": "Déjà en pause"}
+            self.can["resume"] = {"allowed": True, "code": "", "reason": ""}
+        elif action == "resume" and self.job is not None:
+            self.job["state"] = "RUNNING"
+            self.job["counting"] = True
+            self.can["pause"] = {"allowed": True, "code": "", "reason": ""}
+            self.can["resume"] = {"allowed": False, "code": "not_paused", "reason": "En cours"}
         elif action == "stop" and self.job is not None:
             self.job["state"] = "ABORTED"
             self.job["counting"] = False
             self.can["pause"] = {"allowed": False, "code": "nothing_running", "reason": "Arrêté"}
             self.can["stop"] = {"allowed": False, "code": "nothing_running", "reason": "Arrêté"}
+            self.can["clear"] = {"allowed": True, "code": "", "reason": ""}
+        elif action == "clear":
+            self.job = None
+            self.can["clear"] = {"allowed": False, "code": "nothing_ended", "reason": "Rien"}
+        elif action == "start" and isinstance(body, dict):
+            secs = int(body["seconds"])
+            self.job = {
+                "kind": "MANUAL",
+                "kindLabel": "Cuisson manuelle",
+                "label": "Cuisson manuelle",
+                "state": "RUNNING",
+                "counting": True,
+                "endReason": "",
+                "phaseIndex": 0,
+                "phaseCount": 1,
+                "elapsedMs": 0,
+                "totalMs": secs * 1000,
+                "remainingMs": secs * 1000,
+                "speed": int(body["speed"]),
+                "tempLevel": 0,
+                "tempC": int(body["tempC"]),
+                "reverse": bool(body["reverse"]),
+                "accessory": str(body["accessory"]),
+                "hotBlendConfirmed": False,
+                "startedAt": self.server_time_ms,
+                "waitingStop": False,
+                "pause": None,
+            }
+            self.can["pause"] = {"allowed": True, "code": "", "reason": ""}
+            self.can["stop"] = {"allowed": True, "code": "", "reason": ""}
+            self.can["adjust"] = {"allowed": True, "code": "", "reason": ""}
+        elif action == "adjust" and isinstance(body, dict) and self.job is not None:
+            if "speed" in body:
+                self.job["speed"] = int(body["speed"])
+            if "tempC" in body:
+                self.job["tempC"] = int(body["tempC"])
+            if "reverse" in body:
+                self.job["reverse"] = bool(body["reverse"])
+            if "totalMs" in body:
+                self.job["totalMs"] = int(body["totalMs"])
+                self.job["remainingMs"] = int(body["totalMs"])
+            if "addMs" in body:
+                self.job["totalMs"] += int(body["addMs"])
+                self.job["remainingMs"] += int(body["addMs"])
 
         rev = self.bump_revision()
         return web.json_response({"ok": True, "revision": rev})
+
+    async def _handle_stop_recipe(self, request: web.Request) -> web.Response:
+        phone = self._authenticate(request)
+        if phone is None:
+            return self._err(401, "unauthorized", "Non appairé")
+        if phone.read_only:
+            return self._read_only_err()
+        self.recorded_requests.append((request.method, request.path, None))
+        perm = self.can.get("stopRecipe")
+        if not perm or not perm.get("allowed"):
+            return self._err(409, "no_recipe", "Aucune recette en cours sur le robot")
+        self.session = None
+        self.can["stopRecipe"] = {"allowed": False, "code": "no_recipe", "reason": "Aucune recette"}
+        rev = self.bump_revision()
+        return web.json_response({"ok": True, "revision": rev})
+
+    async def _handle_send_waiting(self, request: web.Request) -> web.Response:
+        phone = self._authenticate(request)
+        if phone is None:
+            return self._err(401, "unauthorized", "Non appairé")
+        if phone.read_only:
+            return self._read_only_err()
+        body = await request.json()
+        self.recorded_requests.append((request.method, request.path, body))
+        rid = str(body.get("recipeId") or "").strip()
+        if not rid:
+            return self._err(400, "bad_request", "Missing recipeId")
+        self.waiting = {
+            "recipeId": rid,
+            "title": rid,
+            "stepCount": 3,
+            "totalMinutes": 20,
+            "servings": 4,
+            "category": "Soupes",
+            "user": True,
+            "hasImage": False,
+            "sentAt": self.server_time_ms,
+        }
+        self.can["removeWaiting"] = {"allowed": True, "code": "", "reason": ""}
+        rev = self.bump_revision()
+        return web.json_response({"ok": True, "revision": rev})
+
+    async def _handle_remove_waiting(self, request: web.Request) -> web.Response:
+        phone = self._authenticate(request)
+        if phone is None:
+            return self._err(401, "unauthorized", "Non appairé")
+        if phone.read_only:
+            return self._read_only_err()
+        self.recorded_requests.append((request.method, request.path, None))
+        if self.waiting is None:
+            return self._err(409, "no_waiting", "Aucune recette en attente")
+        self.waiting = None
+        self.can["removeWaiting"] = {"allowed": False, "code": "no_waiting", "reason": "Aucune"}
+        rev = self.bump_revision()
+        return web.json_response({"ok": True, "revision": rev})
+
+    async def _handle_appearance(self, request: web.Request) -> web.Response:
+        phone = self._authenticate(request)
+        if phone is None:
+            return self._err(401, "unauthorized", "Non appairé")
+        if phone.read_only:
+            return self._read_only_err()
+        body = await request.json()
+        self.recorded_requests.append((request.method, request.path, body))
+        if "accent" in body:
+            self.robot_accent = str(body["accent"])
+        if "theme" in body:
+            self.robot_theme = str(body["theme"])
+        rev = self.bump_revision()
+        return web.json_response({"ok": True, "revision": rev})
+
+    async def _handle_rename_me(self, request: web.Request) -> web.Response:
+        phone = self._authenticate(request)
+        if phone is None:
+            return self._err(401, "unauthorized", "Non appairé")
+        if not self.supports_rename:
+            return self._err(405, "method_not_allowed", "Method not allowed")
+        body = await request.json()
+        self.recorded_requests.append((request.method, request.path, body))
+        name = " ".join(str(body.get("name", "")).split())[:24]
+        phone.label = name
+        self.bump_revision()
+        return web.json_response(self._phone_wire(phone))
 
     async def _handle_forget(self, request: web.Request) -> web.Response:
         phone = self._authenticate(request)

@@ -69,7 +69,13 @@ def _target_temperature(c: ToqueCompanionCoordinator) -> int | None:
 
 
 def _weight(c: ToqueCompanionCoordinator) -> int | None:
-    val = dig(c.state, "machine", "weightG")
+    machine = c.state.get("machine")
+    if not isinstance(machine, dict):
+        return None
+    # Toque 0.12.0+: weightValid=false while motor/Turbo runs (Connect sends 0 g)
+    if machine.get("weightValid") is False:
+        return None
+    val = machine.get("weightG")
     return int(val) if isinstance(val, int) else None
 
 
@@ -92,9 +98,22 @@ def _remaining_seconds(c: ToqueCompanionCoordinator) -> int | None:
     return max(0, round(ms / 1000))
 
 
-def _current_step_obj(c: ToqueCompanionCoordinator) -> dict[str, Any] | None:
+def _active_or_suspended_session(
+    c: ToqueCompanionCoordinator,
+) -> tuple[dict[str, Any] | None, bool]:
+    """Return active guided session or Toque 0.12.0+ suspendedSession fallback."""
     session = c.state.get("session")
-    if not isinstance(session, dict):
+    if isinstance(session, dict):
+        return session, False
+    suspended = c.state.get("suspendedSession")
+    if isinstance(suspended, dict):
+        return suspended, True
+    return None, False
+
+
+def _current_step_obj(c: ToqueCompanionCoordinator) -> dict[str, Any] | None:
+    session, _ = _active_or_suspended_session(c)
+    if session is None:
         return None
     steps = session.get("steps")
     current = session.get("current")
@@ -109,8 +128,8 @@ def _current_step_obj(c: ToqueCompanionCoordinator) -> dict[str, Any] | None:
 
 
 def _step_number(c: ToqueCompanionCoordinator) -> str | None:
-    session = c.state.get("session")
-    if not isinstance(session, dict):
+    session, _ = _active_or_suspended_session(c)
+    if session is None:
         return None
     count = session.get("stepCount")
     current = session.get("current")
@@ -142,6 +161,7 @@ def _job_attrs(c: ToqueCompanionCoordinator) -> dict[str, Any] | None:
         "kind": job.get("kind"),
         "kind_label": job.get("kindLabel"),
         "state": job.get("state"),
+        "ferment": bool(job.get("ferment")),
         "phase": (job.get("phaseIndex", 0) + 1) if job.get("phaseCount") else None,
         "phase_count": job.get("phaseCount"),
         "reverse": job.get("reverse"),
@@ -156,14 +176,15 @@ def _job_attrs(c: ToqueCompanionCoordinator) -> dict[str, Any] | None:
 
 
 def _recipe_attrs(c: ToqueCompanionCoordinator) -> dict[str, Any] | None:
-    session = c.state.get("session")
-    if not isinstance(session, dict):
+    session, is_suspended = _active_or_suspended_session(c)
+    if session is None:
         return None
     return {
         "recipe_id": session.get("recipeId"),
         "servings": session.get("servings"),
         "step_count": session.get("stepCount"),
         "waiting_for": session.get("waitingFor"),
+        "suspended": is_suspended,
     }
 
 
@@ -171,12 +192,14 @@ def _step_attrs(c: ToqueCompanionCoordinator) -> dict[str, Any] | None:
     step = _current_step_obj(c)
     if step is None:
         return None
-    session = c.state.get("session") or {}
+    session, is_suspended = _active_or_suspended_session(c)
+    session = session or {}
     machine = step.get("machine") if isinstance(step.get("machine"), dict) else None
     weigh = step.get("weigh") if isinstance(step.get("weigh"), dict) else None
     attrs: dict[str, Any] = {
         "text": step.get("text"),
         "waiting_for": session.get("waitingFor"),
+        "suspended": is_suspended,
     }
     if machine is not None:
         attrs["machine_summary"] = machine.get("summary")
@@ -259,7 +282,7 @@ SENSORS: tuple[ToqueCompanionSensorDescription, ...] = (
     ToqueCompanionSensorDescription(
         key="recipe",
         icon="mdi:chef-hat",
-        value_fn=lambda c: _truncate(dig(c.state, "session", "title")),
+        value_fn=lambda c: _truncate((_active_or_suspended_session(c)[0] or {}).get("title")),
         attrs_fn=_recipe_attrs,
     ),
     ToqueCompanionSensorDescription(
@@ -291,7 +314,10 @@ SENSORS: tuple[ToqueCompanionSensorDescription, ...] = (
         entity_category=EntityCategory.DIAGNOSTIC,
         icon="mdi:connection",
         value_fn=_link_state,
-        attrs_fn=lambda c: {"label": dig(c.state, "machine", "linkLabel") or None},
+        attrs_fn=lambda c: {
+            "label": dig(c.state, "machine", "linkLabel") or None,
+            "standby": bool(dig(c.state, "machine", "standby")),
+        },
     ),
     ToqueCompanionSensorDescription(
         key="fault_message",

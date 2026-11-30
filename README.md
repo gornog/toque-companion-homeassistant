@@ -12,10 +12,10 @@ Custom Home Assistant integration for **stock official [Toque](https://github.co
 
 Official Toque **0.10.0** introduced **Toque Compagnon** directly in the stock robot app (`Réglages › Téléphone › Appairer un téléphone`). This integration talks directly to that official API:
 
-- **No custom firmware fork or MQTT broker required** — runs against stock official Toque `0.10.0+` (and supports automatic Wi-Fi discovery via `_toque._tcp` added in `0.11.0`).
+- **No custom firmware fork or MQTT broker required** - runs against stock official Toque `0.10.0+` (and supports automatic Wi-Fi discovery via `_toque._tcp` in `0.11.0+`, plus `0.12.0`/`0.13.0` fields `weightValid`, `heating`, `suspendedSession`, `job.ferment`, auto-naming to `Home Assistant`, and robot-side read-only recognition).
 - **Real-time local push** via a single bounded long-poll loop (`GET /api/state?since=<rev>&wait=20&replace=1`) + journal alerts (`GET /api/journal`).
 - **Cryptographic robot identity proof (`POST /api/prove`)** verified in constant time (HMAC-SHA256) before sending the bearer token initially, after network errors, or when updating the robot IP. If proof fails, the token is never transmitted.
-- **Safety-scoped controls + optional Sensor-only mode**: exposes **Pause**, **Stop**, and **Tare** buttons whose availability strictly tracks the robot's authoritative `state.can.*` flags (remote **start**, **resume**, **adjust**, **Turbo**, hot-blend confirmation, and recipe writes are intentionally omitted). Enable **Sensor only** during setup or anytime via **Reconfigure** to hide and block all control buttons in Home Assistant.
+- **3-tier control modes + robot-side Read-only recognition**: choose **Read-only** (monitoring only), **Safe controls** (default: **Pause**, **Stop**, **Tare** only), or **Full controls** (adds **Resume**, **Dismiss ended job**, **Stop guided recipe**, and HA actions for manual cooking, adjusting, waiting recipes, and appearance). Every button and action strictly respects the robot's `state.can.*` flags, *Launch from phone* switch, and Toque `0.12.0+` robot-side *Read only* lock.
 - **Full French and English UI** (`fr` / `en`) and **redacted diagnostics**.
 
 ---
@@ -73,18 +73,22 @@ Copy `custom_components/toque_companion` into your Home Assistant `config/custom
 2. Or configure manually: click **Set up** from Marketplace (or **Settings › Devices & services › Add integration › Toque Companion**) and enter either:
    - The robot's **local IPv4 address**, port (`8088`), and **6-digit pairing code**, **or**
    - The full **QR pairing text** (`toque://pair?v=1&h=...&p=8088&s=...&r=...`).
-   - Optional: tick **Sensor only (disable controls)** if you want monitoring only without exposing or allowing Pause, Stop, or Tare buttons in Home Assistant.
+   - **Control mode** (can be changed anytime via **Reconfigure**):
+     - **Read-only**: exposes sensors and events only; no control buttons created and all commands blocked.
+     - **Safe controls (default)**: exposes **Pause**, **Stop**, and **Tare scale** buttons only.
+     - **Full controls**: adds **Resume**, **Dismiss ended job**, **Stop guided recipe** buttons plus Home Assistant actions (`start_manual_cooking`, `adjust_cooking`, `send_recipe`, `remove_waiting_recipe`, `set_appearance`).
 
    ![Pair Toque Companion configuration dialog](docs/images/config-pair-dialog.png)
 
-3. Click **Submit**. Home Assistant pairs as its own dedicated client, verifies the robot's HMAC-SHA256 identity proof (`POST /api/prove`), and creates the device.
+3. Click **Submit**. Home Assistant pairs as its own dedicated client, verifies the robot's HMAC-SHA256 identity proof (`POST /api/prove`), automatically names itself `"Home Assistant"` on Toque `0.12.0+`, and creates the device.
 
-### Re-pairing, Sensor-only toggle & IP changes
+### Re-pairing, Control modes, Read-only lock & IP changes
 
-- **Toggle Sensor-only mode**: Open the integration's **⋮ › Reconfigure** menu anytime to tick or untick **Sensor only (disable controls)** without re-pairing. (Note: this disables controls on the Home Assistant side; robot-side read-only token restriction requires upstream Toque support.)
+- **Change Control mode**: Open the integration's **⋮ › Reconfigure** menu anytime to switch between **Read-only**, **Safe controls**, and **Full controls** without re-pairing.
+- **Robot-side Read-only lock (Toque 0.12.0+)**: If you enable **Read only** on the robot touchscreen (*Settings › Phone*), Home Assistant recognizes it automatically (even during initial pairing): `binary_sensor.<robot>_read_only_on_robot` turns `on`, all control buttons become unavailable, and commands are blocked cleanly until controls are re-enabled on the robot.
 - **Removed on the robot (`401`)**: Home Assistant automatically starts a **Reauthentication** flow to pair with a fresh 6-digit code.
 - **Robot IP changed (DHCP)**: On Toque `0.11.0+`, `_toque._tcp` mDNS updates the IP automatically after verifying `POST /api/prove`; you can also update it manually via **Reconfigure** (also proof-checked before sending the token).
-- **Deleting the integration**: Performs a best-effort `DELETE /api/phones/me` to free the slot on the robot.
+- **Deleting the integration**: Performs a best-effort `DELETE /api/phones/me` to free the slot on the robot (even when locked read-only).
 
 ---
 
@@ -97,30 +101,39 @@ Copy `custom_components/toque_companion` into your Home Assistant `config/custom
 | **Status** (`status`) | `idle`, `starting`, `running`, `paused`, `stopping`, `finished`, `aborted`, `fault` | Translated in FR & EN |
 | **Temperature** (`temperature`) | Bowl temperature (°C) | `unknown` below 37 °C on Connect or when `tempKnown=false` on Smart |
 | **Target temperature** (`target_temperature`) | Target temperature (°C) | |
-| **Weight** (`weight`) | Scale reading (g) | |
+| **Weight** (`weight`) | Scale reading (g) | `unknown` when Toque `0.12.0+` reports `weightValid=false` |
 | **Speed level** (`speed_level`) | Active job speed level (`0`–`10`) | `0` when idle |
 | **Time remaining** (`remaining_time`) | Remaining program duration (s, displayed in min) | |
 | **Estimated end** (`estimated_end`) | End timestamp while `job.counting` is true | Cleared when paused or idle |
-| **Program** (`job_label`) | Active or ended program title | Attributes: `kind`, `state`, `phase`, `reverse`, `accessory`, `pause_reason`, `end_reason` |
-| **Current recipe** (`recipe`) | Guided recipe title | Attributes: `recipe_id`, `servings`, `step_count`, `waiting_for` |
-| **Step** (`step_number`) | Current guided step (`n/N`) | |
-| **Current step** (`current_step`) | Step text (truncated to 255 chars; full text in unrecorded `text` attribute) | Includes `machine_summary` and weighing target |
+| **Program** (`job_label`) | Active or ended program title | Attributes: `kind`, `state`, `ferment`, `phase`, `reverse`, `accessory`, `pause_reason`, `end_reason` |
+| **Current recipe** (`recipe`) | Guided recipe title (falls back to `suspendedSession` on Toque `0.12.0+`) | Attributes: `recipe_id`, `servings`, `step_count`, `waiting_for`, `suspended` |
+| **Step** (`step_number`) | Current guided step (`n/N`) | Stays populated while `suspended=true` |
+| **Current step** (`current_step`) | Step text (truncated to 255 chars; full text in unrecorded `text` attribute) | Includes `machine_summary`, weighing target, and `suspended` |
 | **Waiting recipe** (`waiting_recipe`) | Recipe waiting on robot home screen | |
 | **Last activity** (`last_activity`) | Last finished activity title | Attributes: `kind`, `outcome`, `summary` |
-| **Base link** (`link_state`, diagnostic) | `offline`, `arming`, `ready`, `lost` | |
+| **Base link** (`link_state`, diagnostic) | `offline`, `arming`, `ready`, `lost` | Attribute: `standby` (deep sleep on Connect `0.13.0+`) |
 | **Fault message** (`fault_message`, diagnostic) | Active latched fault text | Attribute: `code` |
 
 ### Binary sensors
 
-- **Lid open** (`lid_open`), **Bowl present** (`bowl_present`), **Motor** (`motor`), **Heater** (`heater`), **Hot contents** (`hot`, ≥ 60 °C), **Scale stable** (`scale_stable`), **Fault** (`fault`), **Turbo** (`turbo`, disabled by default).
+- **Lid open** (`lid_open`), **Bowl present** (`bowl_present`), **Motor** (`motor`), **Heater** (`heater`, uses `machine.heating` on Toque `0.12.0+` with `heaterOn` attribute), **Hot contents** (`hot`, >= 60 °C), **Scale stable** (`scale_stable`), **Fault** (`fault`), **Turbo** (`turbo`, disabled by default), **Read-only on robot** (`read_only`, diagnostic).
 
-### Safe control buttons
+### Control buttons & Home Assistant Actions
 
-- **Pause** (`pause`) — `POST /api/machine/pause`
-- **Stop** (`stop`) — `POST /api/machine/stop`
-- **Tare scale** (`tare`) — `POST /api/machine/tare`
+**Safe controls (default):**
 
-Each button's availability tracks the robot's `state.can.<action>.allowed`. Refusals (`409`) and timeouts (`504 timeout` / `504 no_answer`) are surfaced cleanly without automatic retries.
+- **Pause** (`pause`) - `POST /api/machine/pause`
+- **Stop** (`stop`) - `POST /api/machine/stop`
+- **Tare scale** (`tare`) - `POST /api/machine/tare`
+
+**Full controls (opt-in via Setup or Reconfigure):**
+
+- **Resume** (`resume`) - `POST /api/machine/resume`
+- **Dismiss ended job** (`clear`) - `POST /api/machine/clear`
+- **Stop guided recipe** (`stop_recipe`) - `POST /api/session/stop`
+- **Actions (`Developer Tools > Actions` / automations)**: `toque_companion.start_manual_cooking` (requires robot *Launch from phone* switch; returns `standby` error during Connect deep sleep), `toque_companion.adjust_cooking`, `toque_companion.send_recipe`, `toque_companion.remove_waiting_recipe`, `toque_companion.set_appearance`.
+
+Each button's availability tracks robot read-only state and `state.can.<action>.allowed`. Refusals (`403 read_only`, `409`) and timeouts (`504 timeout` / `504 no_answer`) are surfaced cleanly without automatic retries.
 
 ### Events
 

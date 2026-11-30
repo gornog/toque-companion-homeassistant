@@ -22,13 +22,17 @@ from .api import (
     ToqueCompanionClient,
 )
 from .const import (
-    ALLOWED_ACTIONS,
     BACKOFF_MAX_S,
     BACKOFF_MIN_S,
+    CONTROL_MODE_FULL,
+    CONTROL_MODE_READ_ONLY,
+    CONTROL_MODES,
+    DEFAULT_CONTROL_MODE,
     DOMAIN,
     EVENT_TYPES,
     LONG_POLL_WAIT_S,
     MAX_ALERT_AGE_MS,
+    SAFE_ACTIONS,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -37,7 +41,7 @@ type ToqueCompanionConfigEntry = ConfigEntry[ToqueCompanionCoordinator]
 
 
 class ToqueCompanionCoordinator(DataUpdateCoordinator[dict[str, Any]]):
-    """Receives live state via a single long-poll loop and dispatches safe commands."""
+    """Receives live state via a single long-poll loop and dispatches commands."""
 
     config_entry: ToqueCompanionConfigEntry
 
@@ -48,7 +52,8 @@ class ToqueCompanionCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         client: ToqueCompanionClient,
         initial_state: dict[str, Any],
         *,
-        sensor_only: bool = False,
+        control_mode: str = DEFAULT_CONTROL_MODE,
+        sensor_only: bool | None = None,
         wait_seconds: int = LONG_POLL_WAIT_S,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         clock: Callable[[], float] = time.monotonic,
@@ -62,7 +67,13 @@ class ToqueCompanionCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             update_interval=None,
         )
         self.client = client
-        self.sensor_only = sensor_only
+        if sensor_only is True:
+            resolved_mode = CONTROL_MODE_READ_ONLY
+        elif control_mode in CONTROL_MODES:
+            resolved_mode = control_mode
+        else:
+            resolved_mode = DEFAULT_CONTROL_MODE
+        self.control_mode: str = resolved_mode
         self._wait_seconds = wait_seconds
         self._sleep = sleep
         self._clock = clock
@@ -83,6 +94,23 @@ class ToqueCompanionCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._last_alert_wall_ms: int = int(initial_state.get("serverTime") or 0)
 
         self._update_estimated_end(initial_state)
+
+    @property
+    def sensor_only(self) -> bool:
+        """True when configured in read-only mode (no button entities / commands)."""
+        return self.control_mode == CONTROL_MODE_READ_ONLY
+
+    @property
+    def robot_read_only(self) -> bool:
+        """True when the robot itself has locked this pairing to read-only."""
+        me = self.state.get("me")
+        return bool(isinstance(me, dict) and me.get("readOnly"))
+
+    @property
+    def standby(self) -> bool:
+        """True when the robot reports its base is in deep sleep."""
+        machine = self.state.get("machine")
+        return bool(isinstance(machine, dict) and machine.get("standby"))
 
     # ------------------------------------------------------------------ lifecycle
 
@@ -300,25 +328,45 @@ class ToqueCompanionCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         self._last_journal_seq = max(highest_seq, seq)
 
-    # ------------------------------------------------------------------ safe actions
+    # ------------------------------------------------------------------ actions & refresh
 
-    async def async_machine_action(self, action: str) -> None:
-        """Send a strictly allowed machine command (pause, stop, or tare).
+    async def async_refresh_state(self) -> dict[str, Any] | None:
+        """Fetch immediate state (bypassing long-poll since) to resync flags such as readOnly."""
+        try:
+            state = await self.client.get_state()
+        except CompanionError as err:
+            _LOGGER.debug("Failed to refresh Toque state: %s", err)
+            return None
+        self._apply_state(state)
+        self.async_set_updated_data(state)
+        return state
 
-        Never retries automatically: a 504 timeout/no_answer may mean the
-        command was already applied by the robot.
-        """
-        if self.sensor_only:
+    async def _execute_command(
+        self,
+        action_name: str,
+        *,
+        require_full: bool,
+        call: Callable[[], Awaitable[dict[str, Any]]],
+    ) -> None:
+        """Validate tier & robot read-only policy and execute a Companion command."""
+        if self.control_mode == CONTROL_MODE_READ_ONLY:
             raise HomeAssistantError(
-                "Integration is configured in sensor-only mode; machine commands are disabled"
+                "Integration is configured in read-only mode; machine commands are disabled"
             )
-        if action not in ALLOWED_ACTIONS:
-            raise HomeAssistantError(f"Action not permitted: {action}")
+        if require_full and self.control_mode != CONTROL_MODE_FULL:
+            raise HomeAssistantError(
+                f"Action '{action_name}' requires Full controls mode (enable via Reconfigure)"
+            )
         if not self.robot_available:
             raise HomeAssistantError("Toque robot is unavailable")
+        if self.robot_read_only:
+            raise HomeAssistantError(
+                "Robot has restricted this Home Assistant pairing to read-only; "
+                "re-enable controls on the robot screen"
+            )
 
         try:
-            await self.client.machine_action(action)
+            await call()
         except CompanionAuthError as err:
             self._mark_unavailable("unauthorized")
             self.config_entry.async_start_reauth(self.hass)
@@ -329,16 +377,121 @@ class ToqueCompanionCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "Robot identity proof failed; command was not sent"
             ) from err
         except CompanionApiError as err:
+            if err.is_read_only:
+                await self.async_refresh_state()
+                raise HomeAssistantError(
+                    "Robot refused command because this pairing is read-only; "
+                    "re-enable controls on the robot screen"
+                ) from err
             if err.is_timeout_or_no_answer:
                 raise HomeAssistantError(
-                    f"Robot did not confirm '{action}' ({err.code}); not retrying automatically"
+                    f"Robot did not confirm '{action_name}' ({err.code}); not retrying automatically"
                 ) from err
             detail = err.message or err.code
-            raise HomeAssistantError(f"Robot refused '{action}': {detail}") from err
+            raise HomeAssistantError(f"Robot refused '{action_name}': {detail}") from err
         except CompanionError as err:
             raise HomeAssistantError(
-                f"Failed to send '{action}' to robot: {err}"
+                f"Failed to send '{action_name}' to robot: {err}"
             ) from err
+
+    async def async_machine_action(self, action: str) -> None:
+        """Send an allowed button command (`pause`/`stop`/`tare` in safe; +`resume`/`clear`/`stop_recipe` in full).
+
+        Never retries automatically: a 504 timeout/no_answer may mean the
+        command was already applied by the robot.
+        """
+        if action in SAFE_ACTIONS:
+            await self._execute_command(
+                action,
+                require_full=False,
+                call=lambda: self.client.machine_action(action),
+            )
+            return
+        if action in ("resume", "clear"):
+            await self._execute_command(
+                action,
+                require_full=True,
+                call=lambda: self.client.machine_action(action),
+            )
+            return
+        if action == "stop_recipe":
+            await self._execute_command(
+                action,
+                require_full=True,
+                call=self.client.stop_recipe,
+            )
+            return
+        raise HomeAssistantError(f"Action not permitted: {action}")
+
+    async def async_start_manual_cooking(
+        self,
+        *,
+        seconds: int,
+        temp_c: int,
+        speed: int,
+        reverse: bool = False,
+        accessory: str = "BLADE",
+    ) -> None:
+        """Start a manual cooking job (Full controls mode only)."""
+        await self._execute_command(
+            "start_manual_cooking",
+            require_full=True,
+            call=lambda: self.client.start_manual_cooking(
+                seconds=seconds,
+                temp_c=temp_c,
+                speed=speed,
+                reverse=reverse,
+                accessory=accessory,
+            ),
+        )
+
+    async def async_adjust_cooking(
+        self,
+        *,
+        speed: int | None = None,
+        temp_c: int | None = None,
+        total_seconds: int | None = None,
+        add_seconds: int | None = None,
+        reverse: bool | None = None,
+    ) -> None:
+        """Adjust a running or paused manual job (Full controls mode only)."""
+        await self._execute_command(
+            "adjust_cooking",
+            require_full=True,
+            call=lambda: self.client.adjust_cooking(
+                speed=speed,
+                temp_c=temp_c,
+                total_seconds=total_seconds,
+                add_seconds=add_seconds,
+                reverse=reverse,
+            ),
+        )
+
+    async def async_send_recipe(self, recipe_id: str) -> None:
+        """Send a recipe to wait on the robot home screen (Full controls mode only)."""
+        await self._execute_command(
+            "send_recipe",
+            require_full=True,
+            call=lambda: self.client.send_recipe(recipe_id),
+        )
+
+    async def async_remove_waiting_recipe(self) -> None:
+        """Remove the waiting recipe from the robot home screen (Full controls mode only)."""
+        await self._execute_command(
+            "remove_waiting_recipe",
+            require_full=True,
+            call=self.client.remove_waiting_recipe,
+        )
+
+    async def async_set_appearance(
+        self, *, accent: str | None = None, theme: str | None = None
+    ) -> None:
+        """Change robot accent color and/or theme (Full controls mode only)."""
+        await self._execute_command(
+            "set_appearance",
+            require_full=True,
+            call=lambda: self.client.set_appearance(accent=accent, theme=theme),
+        )
 
     # ------------------------------------------------------------------ helpers
 

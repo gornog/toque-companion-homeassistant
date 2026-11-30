@@ -15,12 +15,17 @@ from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.toque_companion.const import (
+    CONF_CONTROL_MODE,
     CONF_PAIRING_CODE,
     CONF_PHONE_ID,
     CONF_QR_TEXT,
     CONF_ROBOT_ID,
     CONF_SENSOR_ONLY,
     CONF_TOKEN,
+    CONTROL_MODE_FULL,
+    CONTROL_MODE_READ_ONLY,
+    CONTROL_MODE_SAFE,
+    DEFAULT_CLIENT_NAME,
     DOMAIN,
 )
 from tests.fake_companion import FakeCompanionServer
@@ -54,7 +59,7 @@ def _zeroconf_info(
     )
 
 
-async def test_user_flow_pair_with_code(
+async def test_user_flow_pair_with_code_and_auto_rename(
     hass: HomeAssistant, fake_robot: FakeCompanionServer, monkeypatch
 ) -> None:
     monkeypatch.setattr("custom_components.toque_companion.async_setup_entry", _noop_setup)
@@ -73,7 +78,7 @@ async def test_user_flow_pair_with_code(
             CONF_PORT: fake_robot.port,
             CONF_PAIRING_CODE: code,
             CONF_QR_TEXT: "",
-            CONF_SENSOR_ONLY: True,
+            CONF_CONTROL_MODE: CONTROL_MODE_READ_ONLY,
         },
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
@@ -81,15 +86,21 @@ async def test_user_flow_pair_with_code(
     assert result["data"][CONF_HOST] == fake_robot.host
     assert result["data"][CONF_PORT] == fake_robot.port
     assert result["data"][CONF_ROBOT_ID] == fake_robot.robot_id
+    assert result["data"][CONF_CONTROL_MODE] == CONTROL_MODE_READ_ONLY
     assert result["data"][CONF_SENSOR_ONLY] is True
     assert len(result["data"][CONF_TOKEN]) == 64
     assert len(result["data"][CONF_PHONE_ID]) == 8
 
+    # Auto-renamed on pairing (0.12.0+)
+    phone = fake_robot.phones[result["data"][CONF_PHONE_ID]]
+    assert phone.label == DEFAULT_CLIENT_NAME
 
-async def test_user_flow_pair_with_qr(
+
+async def test_user_flow_pair_with_qr_defaults_to_safe_and_handles_older_robot(
     hass: HomeAssistant, fake_robot: FakeCompanionServer, monkeypatch
 ) -> None:
     monkeypatch.setattr("custom_components.toque_companion.async_setup_entry", _noop_setup)
+    fake_robot.supports_rename = False  # Simulate Toque 0.10 / 0.11
     fake_robot.open_pairing()
     qr = fake_robot.qr_text()
 
@@ -102,6 +113,7 @@ async def test_user_flow_pair_with_qr(
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"][CONF_ROBOT_ID] == fake_robot.robot_id
+    assert result["data"][CONF_CONTROL_MODE] == CONTROL_MODE_SAFE
     assert result["data"][CONF_SENSOR_ONLY] is False
 
 
@@ -143,12 +155,13 @@ async def test_user_flow_errors(
     assert res_wrong["errors"] == {"base": "wrong_code"}
 
 
-async def test_reauth_and_reconfigure_flows(
+async def test_reauth_and_reconfigure_flows_with_legacy_migration(
     hass: HomeAssistant, fake_robot: FakeCompanionServer, monkeypatch
 ) -> None:
     monkeypatch.setattr("custom_components.toque_companion.async_setup_entry", _noop_setup)
     monkeypatch.setattr("custom_components.toque_companion.async_unload_entry", _noop_unload)
     old_token, old_pid = fake_robot.add_paired_client()
+    # Legacy v0.2.x entry without CONF_CONTROL_MODE (sensor_only=True -> migrates to read_only)
     entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id=fake_robot.robot_id,
@@ -158,7 +171,7 @@ async def test_reauth_and_reconfigure_flows(
             CONF_TOKEN: old_token,
             CONF_PHONE_ID: old_pid,
             CONF_ROBOT_ID: fake_robot.robot_id,
-            CONF_SENSOR_ONLY: False,
+            CONF_SENSOR_ONLY: True,
         },
     )
     entry.add_to_hass(hass)
@@ -168,7 +181,7 @@ async def test_reauth_and_reconfigure_flows(
     rec = await entry.start_reconfigure_flow(hass)
     rec = await hass.config_entries.flow.async_configure(
         rec["flow_id"],
-        {CONF_HOST: fake_robot.host, CONF_PORT: fake_robot.port, CONF_SENSOR_ONLY: False},
+        {CONF_HOST: fake_robot.host, CONF_PORT: fake_robot.port, CONF_CONTROL_MODE: CONTROL_MODE_SAFE},
     )
     assert rec["errors"] == {"base": "proof_failed"}
     fake_robot.corrupt_proof = False
@@ -176,25 +189,28 @@ async def test_reauth_and_reconfigure_flows(
     # Reconfigure with changed address + valid proof succeeds
     rec = await hass.config_entries.flow.async_configure(
         rec["flow_id"],
-        {CONF_HOST: fake_robot.host, CONF_PORT: fake_robot.port, CONF_SENSOR_ONLY: False},
+        {CONF_HOST: fake_robot.host, CONF_PORT: fake_robot.port, CONF_CONTROL_MODE: CONTROL_MODE_SAFE},
     )
     assert rec["type"] is FlowResultType.ABORT
     assert rec["reason"] == "reconfigure_successful"
     assert entry.data[CONF_HOST] == fake_robot.host
+    assert entry.data[CONF_CONTROL_MODE] == CONTROL_MODE_SAFE
+    assert entry.data[CONF_SENSOR_ONLY] is False
 
-    # Reconfigure toggling sensor_only on same address succeeds without re-proving
+    # Reconfigure switching to full controls on same address succeeds without re-proving
     fake_robot.corrupt_proof = True
     rec2 = await entry.start_reconfigure_flow(hass)
     rec2 = await hass.config_entries.flow.async_configure(
         rec2["flow_id"],
-        {CONF_HOST: fake_robot.host, CONF_PORT: fake_robot.port, CONF_SENSOR_ONLY: True},
+        {CONF_HOST: fake_robot.host, CONF_PORT: fake_robot.port, CONF_CONTROL_MODE: CONTROL_MODE_FULL},
     )
     assert rec2["type"] is FlowResultType.ABORT
     assert rec2["reason"] == "reconfigure_successful"
-    assert entry.data[CONF_SENSOR_ONLY] is True
+    assert entry.data[CONF_CONTROL_MODE] == CONTROL_MODE_FULL
+    assert entry.data[CONF_SENSOR_ONLY] is False
     fake_robot.corrupt_proof = False
 
-    # Reauth with a fresh 6-digit code replaces token and preserves/sets sensor_only
+    # Reauth with a fresh 6-digit code replaces token and preserves/sets control_mode
     new_code, _ = fake_robot.open_pairing("777888")
     reauth = await entry.start_reauth_flow(hass)
     reauth = await hass.config_entries.flow.async_configure(
@@ -204,13 +220,14 @@ async def test_reauth_and_reconfigure_flows(
             CONF_PORT: fake_robot.port,
             CONF_PAIRING_CODE: new_code,
             CONF_QR_TEXT: "",
-            CONF_SENSOR_ONLY: False,
+            CONF_CONTROL_MODE: CONTROL_MODE_READ_ONLY,
         },
     )
     assert reauth["type"] is FlowResultType.ABORT
     assert reauth["reason"] == "reauth_successful"
     assert entry.data[CONF_TOKEN] != old_token
-    assert entry.data[CONF_SENSOR_ONLY] is False
+    assert entry.data[CONF_CONTROL_MODE] == CONTROL_MODE_READ_ONLY
+    assert entry.data[CONF_SENSOR_ONLY] is True
 
 
 async def test_zeroconf_discovery_new_robot(
@@ -229,13 +246,13 @@ async def test_zeroconf_discovery_new_robot(
 
     done = await hass.config_entries.flow.async_configure(
         result["flow_id"],
-        {CONF_PAIRING_CODE: code, CONF_SENSOR_ONLY: True},
+        {CONF_PAIRING_CODE: code, CONF_CONTROL_MODE: CONTROL_MODE_FULL},
     )
     assert done["type"] is FlowResultType.CREATE_ENTRY
     assert done["data"][CONF_HOST] == fake_robot.host
     assert done["data"][CONF_PORT] == fake_robot.port
     assert done["data"][CONF_ROBOT_ID] == fake_robot.robot_id
-    assert done["data"][CONF_SENSOR_ONLY] is True
+    assert done["data"][CONF_CONTROL_MODE] == CONTROL_MODE_FULL
 
 
 async def test_zeroconf_ignores_non_companion_service(
@@ -265,7 +282,7 @@ async def test_zeroconf_updates_ip_only_after_proof(
             CONF_TOKEN: token,
             CONF_PHONE_ID: phone_id,
             CONF_ROBOT_ID: fake_robot.robot_id,
-            CONF_SENSOR_ONLY: False,
+            CONF_CONTROL_MODE: CONTROL_MODE_SAFE,
         },
     )
     entry.add_to_hass(hass)

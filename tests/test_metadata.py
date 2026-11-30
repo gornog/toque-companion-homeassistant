@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import yaml
+
 ROOT = Path(__file__).resolve().parent.parent
 COMP = ROOT / "custom_components" / "toque_companion"
 
@@ -32,7 +34,7 @@ def test_manifest_hassfest_ordering_and_fields() -> None:
     assert keys[:2] == ["domain", "name"]
     assert keys[2:] == sorted(keys[2:]), "manifest.json keys after domain/name must be sorted"
     assert manifest["domain"] == "toque_companion"
-    assert manifest["version"] == "0.2.1"
+    assert manifest["version"] == "0.3.0"
     assert manifest["zeroconf"] == ["_toque._tcp.local."]
     assert manifest["config_flow"] is True
     assert manifest["iot_class"] == "local_push"
@@ -54,3 +56,13 @@ def test_brand_assets_present() -> None:
     for name in ("icon.png", "icon@2x.png", "logo.png", "logo@2x.png", "dark_logo.png", "dark_logo@2x.png"):
         path = brand / name
         assert path.is_file() and path.stat().st_size > 100
+
+
+def test_services_yaml_matches_translations() -> None:
+    services = yaml.safe_load((COMP / "services.yaml").read_text(encoding="utf-8"))
+    strings = json.loads((COMP / "strings.json").read_text(encoding="utf-8"))
+    assert set(services.keys()) == set(strings["services"].keys())
+    for svc_name, svc_def in services.items():
+        svc_fields = set((svc_def.get("fields") or {}).keys())
+        str_fields = set((strings["services"][svc_name].get("fields") or {}).keys())
+        assert svc_fields == str_fields, f"Field mismatch for service {svc_name}"

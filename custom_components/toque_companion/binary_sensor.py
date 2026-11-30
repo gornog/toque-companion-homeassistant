@@ -11,6 +11,7 @@ from homeassistant.components.binary_sensor import (
     BinarySensorEntity,
     BinarySensorEntityDescription,
 )
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -37,6 +38,17 @@ def _machine_flag(field: str) -> Callable[[ToqueCompanionCoordinator], bool | No
     return _read
 
 
+def _heater_on(c: ToqueCompanionCoordinator) -> bool | None:
+    """Prefer Toque 0.12.0+ machine.heating, falling back to machine.heaterOn."""
+    machine = c.state.get("machine")
+    if not isinstance(machine, dict):
+        return None
+    if machine.get("heating") is not None:
+        return bool(machine["heating"])
+    val = machine.get("heaterOn")
+    return None if val is None else bool(val)
+
+
 BINARY_SENSORS: tuple[ToqueCompanionBinarySensorDescription, ...] = (
     ToqueCompanionBinarySensorDescription(
         key="lid_open",
@@ -60,7 +72,8 @@ BINARY_SENSORS: tuple[ToqueCompanionBinarySensorDescription, ...] = (
         key="heater",
         device_class=BinarySensorDeviceClass.HEAT,
         needs_base_sample=True,
-        value_fn=_machine_flag("heaterOn"),
+        value_fn=_heater_on,
+        attrs_fn=lambda c: {"heater_on": dig(c.state, "machine", "heaterOn")},
     ),
     ToqueCompanionBinarySensorDescription(
         key="hot",
@@ -93,6 +106,17 @@ BINARY_SENSORS: tuple[ToqueCompanionBinarySensorDescription, ...] = (
         needs_base_sample=True,
         entity_registry_enabled_default=False,
         value_fn=_machine_flag("turbo"),
+    ),
+    ToqueCompanionBinarySensorDescription(
+        key="read_only",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        icon="mdi:lock-outline",
+        needs_base_sample=False,
+        value_fn=lambda c: c.robot_read_only,
+        attrs_fn=lambda c: {
+            "control_mode": c.control_mode,
+            "client_name": dig(c.state, "me", "name") or None,
+        },
     ),
 )
 

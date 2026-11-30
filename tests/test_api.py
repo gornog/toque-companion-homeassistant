@@ -181,8 +181,8 @@ async def test_actions_refusal_timeout_and_disallowed(
         session, server.host, server.port, token=token, phone_id=phone_id, robot_id=server.robot_id
     )
 
-    # Disallowed actions are blocked client-side before touching HTTP
-    for forbidden in ("start", "resume", "adjust", "clear"):
+    # Disallowed/parameterized actions are blocked by machine_action before touching HTTP
+    for forbidden in ("start", "adjust", "turbo"):
         with pytest.raises(ValueError):
             await client.machine_action(forbidden)
     assert server.action_calls == []
@@ -205,6 +205,62 @@ async def test_actions_refusal_timeout_and_disallowed(
         await client.stop()
     assert err.value.is_timeout_or_no_answer
     assert server.action_calls == ["stop"]
+
+
+async def test_extended_controls_rename_and_robot_read_only(
+    server: FakeCompanionServer, session: aiohttp.ClientSession
+) -> None:
+    token, phone_id = server.add_paired_client()
+    client = ToqueCompanionClient(
+        session, server.host, server.port, token=token, phone_id=phone_id, robot_id=server.robot_id
+    )
+
+    # Rename client on Toque 0.12.0+
+    renamed = await client.rename_me("Home Assistant")
+    assert renamed["name"] == "Home Assistant"
+    assert renamed["label"] == "Home Assistant"
+
+    # Start manual cooking, pause, resume, adjust, stop, clear
+    await client.start_manual_cooking(seconds=120, temp_c=60, speed=2, reverse=False, accessory="whisk")
+    assert server.job is not None and server.job["accessory"] == "WHISK"
+    await client.pause()
+    assert server.job["state"] == "PAUSED"
+    await client.resume()
+    assert server.job["state"] == "RUNNING"
+    await client.adjust_cooking(speed=3, add_seconds=60)
+    assert server.job["speed"] == 3 and server.job["totalMs"] == 180_000
+    await client.stop()
+    await client.clear_finished()
+    assert server.job is None
+
+    # Waiting recipe & appearance & stop_recipe
+    await client.send_recipe("perso-soupe")
+    assert server.waiting is not None and server.waiting["recipeId"] == "perso-soupe"
+    await client.remove_waiting_recipe()
+    assert server.waiting is None
+    await client.set_appearance(accent="#4FC3F7", theme="light")
+    assert server.robot_accent == "#4FC3F7" and server.robot_theme == "light"
+    server.session = {"recipeId": "r1", "title": "Soup", "stepCount": 1, "current": 0, "steps": []}
+    server.can["stopRecipe"] = {"allowed": True, "code": "", "reason": ""}
+    await client.stop_recipe()
+    assert server.session is None
+
+    # Robot-side read-only: GET + rename_me + forget still work; commands return 403 read_only
+    server.phones[phone_id].read_only = True
+    state = await client.get_state()
+    assert state["me"]["readOnly"] is True
+    assert (await client.rename_me("HA ReadOnly"))["readOnly"] is True
+
+    with pytest.raises(CompanionApiError) as err:
+        await client.tare()
+    assert err.value.is_read_only
+
+    with pytest.raises(CompanionApiError) as err:
+        await client.send_recipe("perso-soupe")
+    assert err.value.is_read_only
+
+    await client.forget()
+    assert phone_id not in server.phones
 
 
 async def test_revoked_and_forget(

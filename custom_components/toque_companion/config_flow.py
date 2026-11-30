@@ -11,6 +11,11 @@ import voluptuous as vol
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.selector import (
+    SelectSelector,
+    SelectSelectorConfig,
+    SelectSelectorMode,
+)
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
 from .api import (
@@ -23,18 +28,32 @@ from .api import (
     parse_pairing_qr,
 )
 from .const import (
+    CONF_CONTROL_MODE,
     CONF_PAIRING_CODE,
     CONF_PHONE_ID,
     CONF_QR_TEXT,
     CONF_ROBOT_ID,
     CONF_SENSOR_ONLY,
     CONF_TOKEN,
+    CONTROL_MODE_READ_ONLY,
+    CONTROL_MODES,
+    DEFAULT_CLIENT_NAME,
+    DEFAULT_CONTROL_MODE,
     DEFAULT_PORT,
     DOMAIN,
     SUPPORTED_PROTOCOL,
+    resolve_control_mode,
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+_CONTROL_MODE_SELECTOR = SelectSelector(
+    SelectSelectorConfig(
+        options=list(CONTROL_MODES),
+        mode=SelectSelectorMode.DROPDOWN,
+        translation_key="control_mode",
+    )
+)
 
 _PAIR_ERROR_MAP: dict[str, str] = {
     "wrong_code": "wrong_code",
@@ -63,7 +82,7 @@ class ToqueCompanionConfigFlow(ConfigFlow, domain=DOMAIN):
         port: int,
         code: str,
         qr_text: str,
-        sensor_only: bool,
+        control_mode: str,
         expected_robot_id: str | None = None,
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         """Pair with the robot using either a 6-digit code or a QR string and verify proof."""
@@ -112,7 +131,7 @@ class ToqueCompanionConfigFlow(ConfigFlow, domain=DOMAIN):
                 if expected_robot_id is not None and actual_id != expected_robot_id:
                     raise _FlowError("different_robot")
             # Immediately verify HMAC proof and fetch initial state before persisting entry
-            await client.get_state()
+            initial_state = await client.get_state()
         except _FlowError:
             raise
         except CompanionProofError as err:
@@ -123,15 +142,30 @@ class ToqueCompanionConfigFlow(ConfigFlow, domain=DOMAIN):
         except CompanionError as err:
             raise _FlowError("cannot_connect") from err
 
+        # Best-effort auto-rename to "Home Assistant" on Toque 0.12.0+ (allowed even when read-only)
+        can_rename = bool(
+            ((initial_state.get("can") or {}).get("renamePhone") or {}).get("allowed")
+        )
+        existing_label = str((initial_state.get("me") or {}).get("label") or "")
+        if can_rename and not existing_label:
+            try:
+                await client.rename_me(DEFAULT_CLIENT_NAME)
+            except CompanionError as err:
+                _LOGGER.debug("Skipping auto-rename on pairing: %s", err)
+
         robot = pair_reply.get("robot") or {}
         phone = pair_reply.get("phone") or {}
+        resolved_mode = (
+            control_mode if control_mode in CONTROL_MODES else DEFAULT_CONTROL_MODE
+        )
         entry_data = {
             CONF_HOST: client.host,
             CONF_PORT: client.port,
             CONF_TOKEN: pair_reply["token"],
             CONF_PHONE_ID: phone["id"],
             CONF_ROBOT_ID: robot["id"],
-            CONF_SENSOR_ONLY: bool(sensor_only),
+            CONF_CONTROL_MODE: resolved_mode,
+            CONF_SENSOR_ONLY: resolved_mode == CONTROL_MODE_READ_ONLY,
         }
         return entry_data, robot
 
@@ -146,7 +180,7 @@ class ToqueCompanionConfigFlow(ConfigFlow, domain=DOMAIN):
             port = int(user_input.get(CONF_PORT) or DEFAULT_PORT)
             code = (user_input.get(CONF_PAIRING_CODE) or "").strip()
             qr_text = (user_input.get(CONF_QR_TEXT) or "").strip()
-            sensor_only = bool(user_input.get(CONF_SENSOR_ONLY, False))
+            control_mode = resolve_control_mode(user_input)
 
             if bool(code) == bool(qr_text):
                 errors["base"] = "code_or_qr_required"
@@ -157,7 +191,7 @@ class ToqueCompanionConfigFlow(ConfigFlow, domain=DOMAIN):
                         port=port,
                         code=code,
                         qr_text=qr_text,
-                        sensor_only=sensor_only,
+                        control_mode=control_mode,
                     )
                 except _FlowError as err:
                     errors["base"] = err.reason
@@ -179,9 +213,9 @@ class ToqueCompanionConfigFlow(ConfigFlow, domain=DOMAIN):
                     vol.Optional(CONF_PAIRING_CODE, default=""): str,
                     vol.Optional(CONF_QR_TEXT, default=""): str,
                     vol.Optional(
-                        CONF_SENSOR_ONLY,
-                        default=bool(defaults.get(CONF_SENSOR_ONLY, False)),
-                    ): bool,
+                        CONF_CONTROL_MODE,
+                        default=resolve_control_mode(defaults),
+                    ): _CONTROL_MODE_SELECTOR,
                 }
             ),
             errors=errors,
@@ -264,14 +298,14 @@ class ToqueCompanionConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
         if user_input is not None:
             code = (user_input.get(CONF_PAIRING_CODE) or "").strip()
-            sensor_only = bool(user_input.get(CONF_SENSOR_ONLY, False))
+            control_mode = resolve_control_mode(user_input)
             try:
                 entry_data, robot = await self._pair_and_verify(
                     host=self._discovered_host,
                     port=self._discovered_port,
                     code=code,
                     qr_text="",
-                    sensor_only=sensor_only,
+                    control_mode=control_mode,
                     expected_robot_id=self._discovered_robot_id,
                 )
             except _FlowError as err:
@@ -289,9 +323,9 @@ class ToqueCompanionConfigFlow(ConfigFlow, domain=DOMAIN):
                 {
                     vol.Required(CONF_PAIRING_CODE): str,
                     vol.Optional(
-                        CONF_SENSOR_ONLY,
-                        default=bool(defaults.get(CONF_SENSOR_ONLY, False)),
-                    ): bool,
+                        CONF_CONTROL_MODE,
+                        default=resolve_control_mode(defaults),
+                    ): _CONTROL_MODE_SELECTOR,
                 }
             ),
             description_placeholders={
@@ -313,17 +347,17 @@ class ToqueCompanionConfigFlow(ConfigFlow, domain=DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         reauth_entry = self._get_reauth_entry()
+        existing_mode = resolve_control_mode(reauth_entry.data)
         errors: dict[str, str] = {}
         if user_input is not None:
             host = (user_input.get(CONF_HOST) or reauth_entry.data[CONF_HOST]).strip()
             port = int(user_input.get(CONF_PORT) or reauth_entry.data[CONF_PORT])
             code = (user_input.get(CONF_PAIRING_CODE) or "").strip()
             qr_text = (user_input.get(CONF_QR_TEXT) or "").strip()
-            sensor_only = bool(
-                user_input.get(
-                    CONF_SENSOR_ONLY, reauth_entry.data.get(CONF_SENSOR_ONLY, False)
-                )
-            )
+            if CONF_CONTROL_MODE in user_input or CONF_SENSOR_ONLY in user_input:
+                control_mode = resolve_control_mode(user_input)
+            else:
+                control_mode = existing_mode
 
             if bool(code) == bool(qr_text):
                 errors["base"] = "code_or_qr_required"
@@ -334,7 +368,7 @@ class ToqueCompanionConfigFlow(ConfigFlow, domain=DOMAIN):
                         port=port,
                         code=code,
                         qr_text=qr_text,
-                        sensor_only=sensor_only,
+                        control_mode=control_mode,
                     )
                 except _FlowError as err:
                     errors["base"] = err.reason
@@ -360,9 +394,9 @@ class ToqueCompanionConfigFlow(ConfigFlow, domain=DOMAIN):
                     vol.Optional(CONF_PAIRING_CODE, default=""): str,
                     vol.Optional(CONF_QR_TEXT, default=""): str,
                     vol.Optional(
-                        CONF_SENSOR_ONLY,
-                        default=bool(reauth_entry.data.get(CONF_SENSOR_ONLY, False)),
-                    ): bool,
+                        CONF_CONTROL_MODE,
+                        default=existing_mode,
+                    ): _CONTROL_MODE_SELECTOR,
                 }
             ),
             description_placeholders={"host": reauth_entry.data[CONF_HOST]},
@@ -374,13 +408,17 @@ class ToqueCompanionConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Update robot host/port and/or toggle sensor-only mode."""
+        """Update robot host/port and/or control mode."""
         entry = self._get_reconfigure_entry()
+        existing_mode = resolve_control_mode(entry.data)
         errors: dict[str, str] = {}
         if user_input is not None:
             raw_host = (user_input.get(CONF_HOST) or "").strip()
             port = int(user_input.get(CONF_PORT) or DEFAULT_PORT)
-            sensor_only = bool(user_input.get(CONF_SENSOR_ONLY, False))
+            if CONF_CONTROL_MODE in user_input or CONF_SENSOR_ONLY in user_input:
+                control_mode = resolve_control_mode(user_input)
+            else:
+                control_mode = existing_mode
             try:
                 host = normalize_host(raw_host)
             except ValueError:
@@ -412,7 +450,8 @@ class ToqueCompanionConfigFlow(ConfigFlow, domain=DOMAIN):
                         data_updates={
                             CONF_HOST: host,
                             CONF_PORT: port,
-                            CONF_SENSOR_ONLY: sensor_only,
+                            CONF_CONTROL_MODE: control_mode,
+                            CONF_SENSOR_ONLY: control_mode == CONTROL_MODE_READ_ONLY,
                         },
                     )
 
@@ -428,14 +467,9 @@ class ToqueCompanionConfigFlow(ConfigFlow, domain=DOMAIN):
                         CONF_PORT, default=defaults.get(CONF_PORT, entry.data[CONF_PORT])
                     ): vol.All(vol.Coerce(int), vol.Range(min=1, max=65535)),
                     vol.Optional(
-                        CONF_SENSOR_ONLY,
-                        default=bool(
-                            defaults.get(
-                                CONF_SENSOR_ONLY,
-                                entry.data.get(CONF_SENSOR_ONLY, False),
-                            )
-                        ),
-                    ): bool,
+                        CONF_CONTROL_MODE,
+                        default=resolve_control_mode(defaults),
+                    ): _CONTROL_MODE_SELECTOR,
                 }
             ),
             errors=errors,

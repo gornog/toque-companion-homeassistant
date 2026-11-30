@@ -1,0 +1,130 @@
+start_manual_cooking:
+  fields:
+    device_id:
+      selector:
+        device:
+          integration: toque_companion
+    seconds:
+      required: true
+      default: 60
+      example: 300
+      selector:
+        number:
+          min: 5
+          max: 5940
+          step: 1
+          unit_of_measurement: "s"
+          mode: box
+    temp_c:
+      default: 0
+      example: 90
+      selector:
+        number:
+          min: 0
+          max: 130
+          step: 1
+          unit_of_measurement: "°C"
+          mode: box
+    speed:
+      default: 1
+      example: 2
+      selector:
+        number:
+          min: 0
+          max: 10
+          step: 1
+          mode: slider
+    reverse:
+      default: false
+      selector:
+        boolean:
+    accessory:
+      default: "blade"
+      selector:
+        select:
+          options:
+            - "blade"
+            - "whisk"
+          translation_key: accessory
+
+adjust_cooking:
+  fields:
+    device_id:
+      selector:
+        device:
+          integration: toque_companion
+    speed:
+      example: 3
+      selector:
+        number:
+          min: 0
+          max: 10
+          step: 1
+          mode: slider
+    temp_c:
+      example: 90
+      selector:
+        number:
+          min: 0
+          max: 130
+          step: 1
+          unit_of_measurement: "°C"
+          mode: box
+    total_seconds:
+      example: 600
+      selector:
+        number:
+          min: 1
+          max: 5940
+          step: 1
+          unit_of_measurement: "s"
+          mode: box
+    add_seconds:
+      example: 60
+      selector:
+        number:
+          min: -5940
+          max: 5940
+          step: 1
+          unit_of_measurement: "s"
+          mode: box
+    reverse:
+      selector:
+        boolean:
+
+send_recipe:
+  fields:
+    device_id:
+      selector:
+        device:
+          integration: toque_companion
+    recipe_id:
+      required: true
+      example: "perso-veloute-de-potimarron"
+      selector:
+        text:
+
+remove_waiting_recipe:
+  fields:
+    device_id:
+      selector:
+        device:
+          integration: toque_companion
+
+set_appearance:
+  fields:
+    device_id:
+      selector:
+        device:
+          integration: toque_companion
+    accent:
+      example: "#4FC3F7"
+      selector:
+        text:
+    theme:
+      selector:
+        select:
+          options:
+            - "dark"
+            - "light"
+          translation_key: theme

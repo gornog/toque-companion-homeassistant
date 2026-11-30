@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import Any
+
 DOMAIN = "toque_companion"
 
 CONF_TOKEN = "token"
@@ -10,6 +13,18 @@ CONF_ROBOT_ID = "robot_id"
 CONF_PAIRING_CODE = "pairing_code"
 CONF_QR_TEXT = "qr_text"
 CONF_SENSOR_ONLY = "sensor_only"
+CONF_CONTROL_MODE = "control_mode"
+
+CONTROL_MODE_READ_ONLY = "read_only"
+CONTROL_MODE_SAFE = "safe"
+CONTROL_MODE_FULL = "full"
+CONTROL_MODES: tuple[str, ...] = (
+    CONTROL_MODE_READ_ONLY,
+    CONTROL_MODE_SAFE,
+    CONTROL_MODE_FULL,
+)
+DEFAULT_CONTROL_MODE = CONTROL_MODE_SAFE
+DEFAULT_CLIENT_NAME = "Home Assistant"
 
 DEFAULT_PORT = 8088
 SUPPORTED_PROTOCOL = 1
@@ -36,8 +51,13 @@ EVENT_TYPES: list[str] = [
     "temp_reached",
 ]
 
-# Allowed machine control actions (strictly scoped to safe monitoring + pause/stop/tare)
-ALLOWED_ACTIONS: frozenset[str] = frozenset({"pause", "stop", "tare"})
+# Allowed machine control actions by tier
+SAFE_ACTIONS: frozenset[str] = frozenset({"pause", "stop", "tare"})
+ALLOWED_ACTIONS: frozenset[str] = SAFE_ACTIONS
+FULL_BUTTON_KEYS: frozenset[str] = frozenset({"resume", "clear", "stop_recipe"})
+SIMPLE_MACHINE_ACTIONS: frozenset[str] = frozenset(
+    {"pause", "stop", "tare", "resume", "clear"}
+)
 
 # Derived robot status enum values
 ROBOT_STATUSES: list[str] = [
@@ -57,3 +77,13 @@ LINK_STATES: list[str] = [
     "ready",
     "lost",
 ]
+
+
+def resolve_control_mode(data: Mapping[str, Any]) -> str:
+    """Resolve control mode from config entry data, migrating legacy sensor_only."""
+    mode = data.get(CONF_CONTROL_MODE)
+    if isinstance(mode, str) and mode in CONTROL_MODES:
+        return mode
+    if data.get(CONF_SENSOR_ONLY):
+        return CONTROL_MODE_READ_ONLY
+    return DEFAULT_CONTROL_MODE

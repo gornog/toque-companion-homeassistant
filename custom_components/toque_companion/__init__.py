@@ -9,6 +9,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.typing import ConfigType
 
 from .api import (
     CompanionAuthError,
@@ -19,11 +20,15 @@ from .api import (
 from .const import (
     CONF_PHONE_ID,
     CONF_ROBOT_ID,
-    CONF_SENSOR_ONLY,
     CONF_TOKEN,
+    CONTROL_MODE_READ_ONLY,
+    CONTROL_MODE_SAFE,
     DOMAIN,
+    FULL_BUTTON_KEYS,
+    resolve_control_mode,
 )
 from .coordinator import ToqueCompanionConfigEntry, ToqueCompanionCoordinator
+from .services import async_setup_services
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -41,17 +46,24 @@ FULL_PLATFORMS: list[Platform] = [
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 
-def _platforms_for_entry(entry: ToqueCompanionConfigEntry) -> list[Platform]:
-    if entry.data.get(CONF_SENSOR_ONLY, False):
+def _platforms_for_mode(control_mode: str) -> list[Platform]:
+    if control_mode == CONTROL_MODE_READ_ONLY:
         return SENSOR_ONLY_PLATFORMS
     return FULL_PLATFORMS
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Register Toque Companion service actions."""
+    await async_setup_services(hass)
+    return True
 
 
 async def async_setup_entry(
     hass: HomeAssistant, entry: ToqueCompanionConfigEntry
 ) -> bool:
     """Set up Toque Companion from a config entry."""
-    sensor_only = bool(entry.data.get(CONF_SENSOR_ONLY, False))
+    await async_setup_services(hass)
+    control_mode = resolve_control_mode(entry.data)
     client = ToqueCompanionClient(
         async_get_clientsession(hass),
         entry.data[CONF_HOST],
@@ -75,20 +87,29 @@ async def async_setup_entry(
             f"Cannot reach Toque Companion at {entry.data[CONF_HOST]}:{entry.data[CONF_PORT]}: {err}"
         ) from err
 
-    if sensor_only:
-        # Remove previously registered button entities when switching to sensor-only mode
+    if control_mode == CONTROL_MODE_READ_ONLY:
+        # Remove all button entities when running in read-only mode
         ent_reg = er.async_get(hass)
         for reg_entry in list(er.async_entries_for_config_entry(ent_reg, entry.entry_id)):
             if reg_entry.domain == Platform.BUTTON:
                 ent_reg.async_remove(reg_entry.entity_id)
+    elif control_mode == CONTROL_MODE_SAFE:
+        # Remove full-mode button entities when downgraded to safe controls mode
+        ent_reg = er.async_get(hass)
+        full_suffixes = tuple(f"_{key}" for key in FULL_BUTTON_KEYS)
+        for reg_entry in list(er.async_entries_for_config_entry(ent_reg, entry.entry_id)):
+            if reg_entry.domain == Platform.BUTTON and reg_entry.unique_id.endswith(
+                full_suffixes
+            ):
+                ent_reg.async_remove(reg_entry.entity_id)
 
     coordinator = ToqueCompanionCoordinator(
-        hass, entry, client, initial_state, sensor_only=sensor_only
+        hass, entry, client, initial_state, control_mode=control_mode
     )
     entry.runtime_data = coordinator
 
     await hass.config_entries.async_forward_entry_setups(
-        entry, _platforms_for_entry(entry)
+        entry, _platforms_for_mode(control_mode)
     )
     coordinator.async_start()
     return True
@@ -102,7 +123,11 @@ async def async_unload_entry(
     if coordinator is None:
         return True
     await coordinator.async_stop()
-    platforms = SENSOR_ONLY_PLATFORMS if coordinator.sensor_only else FULL_PLATFORMS
+    platforms = (
+        SENSOR_ONLY_PLATFORMS
+        if coordinator.control_mode == CONTROL_MODE_READ_ONLY
+        else FULL_PLATFORMS
+    )
     return await hass.config_entries.async_unload_platforms(entry, platforms)
 
 

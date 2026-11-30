@@ -1,11 +1,11 @@
 """Async client for the official Toque Companion v1 local HTTP API.
 
-Protocol verified against Wuki60/MrCuisineVibeConnect tag v0.10.0
-(commit b2bfe1ceac95bac890912237bbe58ade68a3bfeb):
+Protocol verified against Wuki60/MrCuisineVibeConnect tags v0.10.0 - v0.13.0:
   - core/src/main/kotlin/app/toque/core/companion/CompanionApi.kt
   - core/src/main/kotlin/app/toque/core/companion/CompanionProof.kt
   - core/src/main/kotlin/app/toque/core/companion/Pairing.kt
   - core/src/main/kotlin/app/toque/core/companion/PairingPayload.kt
+  - core/src/main/kotlin/app/toque/core/companion/Wire.kt
   - core/src/main/kotlin/app/toque/core/companion/client/CompanionClient.kt
 
 Security model:
@@ -14,8 +14,6 @@ Security model:
     network/protocol error, or after host/port changes), the client performs
     the HMAC-SHA256 proof exchange (POST /api/prove) and verifies the proof
     in constant time. If proof fails, the bearer token is NEVER transmitted.
-  - Only read endpoints, pairing/unpairing, and the safe machine actions
-    (pause, stop, tare) are exposed by this client.
 """
 
 from __future__ import annotations
@@ -34,12 +32,12 @@ from urllib.parse import parse_qsl
 import aiohttp
 
 from .const import (
-    ALLOWED_ACTIONS,
     COMMAND_TIMEOUT_S,
     HTTP_CONNECT_TIMEOUT_S,
     HTTP_READ_TIMEOUT_S,
     LONG_POLL_WAIT_S,
     SERVICE_NAME,
+    SIMPLE_MACHINE_ACTIONS,
     SUPPORTED_PROTOCOL,
 )
 
@@ -78,6 +76,10 @@ class CompanionApiError(CompanionError):
     @property
     def is_timeout_or_no_answer(self) -> bool:
         return self.status == 504 and self.code in ("timeout", "no_answer")
+
+    @property
+    def is_read_only(self) -> bool:
+        return self.status == 403 and self.code == "read_only"
 
 
 class CompanionAuthError(CompanionApiError):
@@ -393,15 +395,15 @@ class ToqueCompanionClient:
         }
         return await self._request("GET", "/api/journal", params=params)
 
-    # ------------------------------------------------------------------ safe controls only
+    # ------------------------------------------------------------------ machine & robot actions
 
     async def machine_action(self, action: str) -> dict[str, Any]:
-        """Execute a safe machine action: strictly pause, stop, or tare.
+        """Execute a no-body machine action: pause, stop, tare, resume, or clear.
 
         Never retries automatically: a 504 no_answer or timeout may mean the
         robot already applied the command.
         """
-        if action not in ALLOWED_ACTIONS:
+        if action not in SIMPLE_MACHINE_ACTIONS:
             raise ValueError(f"Unsupported or disallowed action: {action!r}")
         return await self._request(
             "POST",
@@ -421,6 +423,132 @@ class ToqueCompanionClient:
     async def tare(self) -> dict[str, Any]:
         """POST /api/machine/tare."""
         return await self.machine_action("tare")
+
+    async def resume(self) -> dict[str, Any]:
+        """POST /api/machine/resume."""
+        return await self.machine_action("resume")
+
+    async def clear_finished(self) -> dict[str, Any]:
+        """POST /api/machine/clear."""
+        return await self.machine_action("clear")
+
+    async def stop_recipe(self) -> dict[str, Any]:
+        """POST /api/session/stop."""
+        return await self._request(
+            "POST",
+            "/api/session/stop",
+            body=None,
+            read_timeout=COMMAND_TIMEOUT_S,
+        )
+
+    async def start_manual_cooking(
+        self,
+        *,
+        seconds: int,
+        temp_c: int,
+        speed: int,
+        reverse: bool = False,
+        accessory: str = "BLADE",
+    ) -> dict[str, Any]:
+        """POST /api/machine/start — start a manual cooking job."""
+        acc = accessory.strip().upper()
+        if acc not in ("BLADE", "WHISK"):
+            raise ValueError(f"Unsupported accessory: {accessory!r}")
+        payload = {
+            "seconds": int(seconds),
+            "tempC": int(temp_c),
+            "speed": int(speed),
+            "reverse": bool(reverse),
+            "accessory": acc,
+        }
+        return await self._request(
+            "POST",
+            "/api/machine/start",
+            body=payload,
+            read_timeout=COMMAND_TIMEOUT_S,
+        )
+
+    async def adjust_cooking(
+        self,
+        *,
+        speed: int | None = None,
+        temp_c: int | None = None,
+        total_seconds: int | None = None,
+        add_seconds: int | None = None,
+        reverse: bool | None = None,
+    ) -> dict[str, Any]:
+        """POST /api/machine/adjust — adjust a running/paused manual 1-phase job."""
+        if total_seconds is not None and add_seconds is not None:
+            raise ValueError("total_seconds and add_seconds are mutually exclusive")
+        payload: dict[str, Any] = {}
+        if speed is not None:
+            payload["speed"] = int(speed)
+        if temp_c is not None:
+            payload["tempC"] = int(temp_c)
+        if total_seconds is not None:
+            payload["totalMs"] = int(total_seconds) * 1000
+        if add_seconds is not None:
+            payload["addMs"] = int(add_seconds) * 1000
+        if reverse is not None:
+            payload["reverse"] = bool(reverse)
+        if not payload:
+            raise ValueError("At least one field must be provided to adjust cooking")
+        return await self._request(
+            "POST",
+            "/api/machine/adjust",
+            body=payload,
+            read_timeout=COMMAND_TIMEOUT_S,
+        )
+
+    async def send_recipe(self, recipe_id: str) -> dict[str, Any]:
+        """POST /api/waiting — put a recipe on the robot home screen."""
+        cleaned = recipe_id.strip()
+        if not cleaned:
+            raise ValueError("recipe_id must not be empty")
+        return await self._request(
+            "POST",
+            "/api/waiting",
+            body={"recipeId": cleaned},
+            read_timeout=COMMAND_TIMEOUT_S,
+        )
+
+    async def remove_waiting_recipe(self) -> dict[str, Any]:
+        """DELETE /api/waiting — clear the waiting recipe from the robot home screen."""
+        return await self._request(
+            "DELETE",
+            "/api/waiting",
+            read_timeout=COMMAND_TIMEOUT_S,
+        )
+
+    async def set_appearance(
+        self,
+        *,
+        accent: str | None = None,
+        theme: str | None = None,
+    ) -> dict[str, Any]:
+        """POST /api/robot/appearance — change accent color and/or theme."""
+        payload: dict[str, Any] = {}
+        if accent is not None and accent.strip():
+            payload["accent"] = accent.strip()
+        if theme is not None and theme.strip():
+            payload["theme"] = theme.strip().lower()
+        if not payload:
+            raise ValueError("At least accent or theme must be provided")
+        return await self._request(
+            "POST",
+            "/api/robot/appearance",
+            body=payload,
+            read_timeout=COMMAND_TIMEOUT_S,
+        )
+
+    async def rename_me(self, name: str) -> dict[str, Any]:
+        """POST /api/phones/me — set this client's display name on the robot (Toque 0.12.0+)."""
+        return await self._request(
+            "POST",
+            "/api/phones/me",
+            body={"name": str(name)},
+            read_timeout=self._read_timeout,
+        )
 
     async def forget(self) -> dict[str, Any]:
         """DELETE /api/phones/me — remove this client from the robot."""

@@ -10,14 +10,14 @@
           "port": "Port",
           "pairing_code": "Code d’appairage à 6 chiffres",
           "qr_text": "Texte du QR code (facultatif)",
-          "sensor_only": "Capteurs uniquement (désactiver les commandes)"
+          "control_mode": "Mode de contrôle"
         },
         "data_description": {
           "host": "Adresse IPv4 locale du robot (pas de nom DNS).",
           "port": "Le port par défaut de Toque Compagnon est 8088.",
           "pairing_code": "Code temporaire à 6 chiffres affiché sur le robot (valable 2 minutes).",
           "qr_text": "Alternative à IP + code : chaîne complète toque://pair?... issue du QR code.",
-          "sensor_only": "Capteurs uniquement : n’expose et n’autorise aucune commande active (Pause, Arrêter, Tare). Modifiable à tout moment via Reconfigurer."
+          "control_mode": "Choisissez la surveillance seule, les boutons sûrs (Pause, Arrêter, Tare - par défaut), ou le contrôle complet (également borné par la lecture seule du robot)."
         }
       },
       "zeroconf_confirm": {
@@ -25,11 +25,11 @@
         "description": "« {name} » détecté à l’adresse {host}:{port}. Sur le robot, ouvrez Réglages › Téléphone › Appairer un téléphone et saisissez le code à 6 chiffres.",
         "data": {
           "pairing_code": "Code d’appairage à 6 chiffres",
-          "sensor_only": "Capteurs uniquement (désactiver les commandes)"
+          "control_mode": "Mode de contrôle"
         },
         "data_description": {
           "pairing_code": "Code temporaire à 6 chiffres affiché sur le robot (valable 2 minutes).",
-          "sensor_only": "Capteurs uniquement : n’expose et n’autorise aucune commande active (Pause, Arrêter, Tare). Modifiable à tout moment via Reconfigurer."
+          "control_mode": "Choisissez la surveillance seule, les boutons sûrs (par défaut), ou le contrôle complet."
         }
       },
       "reauth_confirm": {
@@ -40,22 +40,22 @@
           "port": "Port",
           "pairing_code": "Code d’appairage à 6 chiffres",
           "qr_text": "Texte du QR code (facultatif)",
-          "sensor_only": "Capteurs uniquement (désactiver les commandes)"
+          "control_mode": "Mode de contrôle"
         },
         "data_description": {
-          "sensor_only": "Capteurs uniquement : n’expose et n’autorise aucune commande active (Pause, Arrêter, Tare). Modifiable à tout moment via Reconfigurer."
+          "control_mode": "Choisissez la surveillance seule, les boutons sûrs (par défaut), ou le contrôle complet."
         }
       },
       "reconfigure": {
         "title": "Reconfigurer Toque Compagnon",
-        "description": "Modifiez l’adresse IP locale ou le port du robot (vérifiés par preuve cryptographique avant d’envoyer le jeton), et activez ou non le mode capteurs uniquement.",
+        "description": "Modifiez l’adresse IP locale ou le port du robot (vérifiés par preuve cryptographique avant d’envoyer le jeton), et choisissez le mode de contrôle dans Home Assistant.",
         "data": {
           "host": "Adresse IP du robot",
           "port": "Port",
-          "sensor_only": "Capteurs uniquement (désactiver les commandes)"
+          "control_mode": "Mode de contrôle"
         },
         "data_description": {
-          "sensor_only": "Capteurs uniquement : n’expose et n’autorise aucune commande active (Pause, Arrêter, Tare)."
+          "control_mode": "Choisissez la surveillance seule, les boutons sûrs (par défaut), ou le contrôle complet."
         }
       }
     },
@@ -80,6 +80,131 @@
       "unsupported_protocol": "L’appareil découvert n’est pas un serveur Toque Compagnon v1 pris en charge.",
       "reauth_successful": "Toque Compagnon réappairé avec succès.",
       "reconfigure_successful": "Configuration de Toque Compagnon mise à jour."
+    }
+  },
+  "selector": {
+    "control_mode": {
+      "options": {
+        "read_only": "Lecture seule (capteurs et événements uniquement)",
+        "safe": "Commandes sûres (Pause, Arrêter, Tare - par défaut)",
+        "full": "Contrôle complet (ajoute Reprendre, Effacer, Démarrer, Ajuster, Recettes)"
+      }
+    },
+    "accessory": {
+      "options": {
+        "blade": "Lame",
+        "whisk": "Fouet"
+      }
+    },
+    "theme": {
+      "options": {
+        "dark": "Sombre",
+        "light": "Clair"
+      }
+    }
+  },
+  "services": {
+    "start_manual_cooking": {
+      "name": "Démarrer une cuisson manuelle",
+      "description": "Lance une cuisson manuelle sur le robot (nécessite le mode Contrôle complet et « Lancement depuis le téléphone » activé sur le robot).",
+      "fields": {
+        "device_id": {
+          "name": "Robot",
+          "description": "Appareil Toque Compagnon cible (facultatif s’il n’y a qu’un seul robot configuré)."
+        },
+        "seconds": {
+          "name": "Durée",
+          "description": "Durée de cuisson en secondes (5 à 5940)."
+        },
+        "temp_c": {
+          "name": "Température",
+          "description": "Température demandée en °C (0 sans chauffe, ou valeur prise en charge par le robot)."
+        },
+        "speed": {
+          "name": "Vitesse",
+          "description": "Vitesse des lames (0 à 10 ; 0 chauffe sans mélanger jusqu’à la limite du robot)."
+        },
+        "reverse": {
+          "name": "Sens inverse",
+          "description": "Faire tourner les lames en sens inverse."
+        },
+        "accessory": {
+          "name": "Accessoire",
+          "description": "Accessoire installé (lame ou fouet)."
+        }
+      }
+    },
+    "adjust_cooking": {
+      "name": "Ajuster la cuisson",
+      "description": "Modifie la vitesse, la température, la durée ou le sens d’une cuisson manuelle à une phase en cours ou en pause (Contrôle complet).",
+      "fields": {
+        "device_id": {
+          "name": "Robot",
+          "description": "Appareil Toque Compagnon cible (facultatif s’il n’y a qu’un seul robot configuré)."
+        },
+        "speed": {
+          "name": "Vitesse",
+          "description": "Nouvelle vitesse (0 à 10)."
+        },
+        "temp_c": {
+          "name": "Température",
+          "description": "Nouvelle température en °C (0 sans chauffe, ou valeur prise en charge)."
+        },
+        "total_seconds": {
+          "name": "Durée totale",
+          "description": "Nouvelle durée totale en secondes (exclusif avec Ajouter des secondes)."
+        },
+        "add_seconds": {
+          "name": "Ajouter des secondes",
+          "description": "Secondes à ajouter ou retirer à la durée actuelle (exclusif avec Durée totale)."
+        },
+        "reverse": {
+          "name": "Sens inverse",
+          "description": "Activer ou désactiver la rotation inverse."
+        }
+      }
+    },
+    "send_recipe": {
+      "name": "Envoyer une recette au robot",
+      "description": "Place une recette en attente sur l’écran d’accueil du robot (ne démarre rien).",
+      "fields": {
+        "device_id": {
+          "name": "Robot",
+          "description": "Appareil Toque Compagnon cible (facultatif s’il n’y a qu’un seul robot configuré)."
+        },
+        "recipe_id": {
+          "name": "Identifiant de recette",
+          "description": "Identifiant Toque de la recette."
+        }
+      }
+    },
+    "remove_waiting_recipe": {
+      "name": "Retirer la recette en attente",
+      "description": "Retire la recette en attente de l’écran d’accueil du robot (Contrôle complet).",
+      "fields": {
+        "device_id": {
+          "name": "Robot",
+          "description": "Appareil Toque Compagnon cible (facultatif s’il n’y a qu’un seul robot configuré)."
+        }
+      }
+    },
+    "set_appearance": {
+      "name": "Modifier l’apparence du robot",
+      "description": "Change la couleur d’accentuation et/ou le thème du robot lorsqu’il est sur l’accueil (Contrôle complet).",
+      "fields": {
+        "device_id": {
+          "name": "Robot",
+          "description": "Appareil Toque Compagnon cible (facultatif s’il n’y a qu’un seul robot configuré)."
+        },
+        "accent": {
+          "name": "Couleur d’accentuation",
+          "description": "Couleur hexadécimale au format #RRGGBB."
+        },
+        "theme": {
+          "name": "Thème",
+          "description": "Thème sombre ou clair."
+        }
+      }
     }
   },
   "entity": {
@@ -170,6 +295,9 @@
       },
       "turbo": {
         "name": "Turbo"
+      },
+      "read_only": {
+        "name": "Lecture seule sur le robot"
       }
     },
     "button": {
@@ -181,6 +309,15 @@
       },
       "tare": {
         "name": "Tare"
+      },
+      "resume": {
+        "name": "Reprendre"
+      },
+      "clear": {
+        "name": "Effacer le programme terminé"
+      },
+      "stop_recipe": {
+        "name": "Arrêter la recette guidée"
       }
     },
     "event": {

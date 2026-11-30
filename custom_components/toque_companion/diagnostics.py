@@ -37,10 +37,14 @@ async def async_get_config_entry_diagnostics(
         state["me"] = {
             "number": state["me"].get("number"),
             "method": state["me"].get("method"),
+            "readOnly": bool(state["me"].get("readOnly")),
+            "label_set": bool(state["me"].get("label")),
         }
     return {
         "entry": async_redact_data(dict(entry.data), TO_REDACT),
         "robot_id_present": bool(entry.data.get(CONF_ROBOT_ID)),
+        "control_mode": coordinator.control_mode,
+        "robot_read_only": coordinator.robot_read_only,
         "sensor_only": coordinator.sensor_only,
         "robot_available": coordinator.robot_available,
         "base_data_valid": coordinator.base_data_valid,

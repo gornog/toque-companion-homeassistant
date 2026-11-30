@@ -10,14 +10,14 @@
           "port": "Port",
           "pairing_code": "6-digit pairing code",
           "qr_text": "QR pairing text (optional)",
-          "sensor_only": "Sensor only (disable controls)"
+          "control_mode": "Control mode"
         },
         "data_description": {
           "host": "Local IPv4 address of the robot (not a DNS hostname).",
           "port": "Default Companion port is 8088.",
           "pairing_code": "Temporary 6-digit code shown on the robot (valid for 2 minutes).",
           "qr_text": "Alternative to IP + code: full toque://pair?... string from the robot QR code.",
-          "sensor_only": "Sensor only: won't expose or allow active commands like Pause, Stop, or Tare. Can be changed later via Reconfigure."
+          "control_mode": "Choose monitoring only, safe stop/pause/tare buttons (default), or full controls (also bounded by robot read-only lock and Launch from phone)."
         }
       },
       "zeroconf_confirm": {
@@ -25,11 +25,11 @@
         "description": "Found \"{name}\" at {host}:{port}. On the robot, open Settings › Phone › Pair a phone and enter the 6-digit pairing code.",
         "data": {
           "pairing_code": "6-digit pairing code",
-          "sensor_only": "Sensor only (disable controls)"
+          "control_mode": "Control mode"
         },
         "data_description": {
           "pairing_code": "Temporary 6-digit code shown on the robot (valid for 2 minutes).",
-          "sensor_only": "Sensor only: won't expose or allow active commands like Pause, Stop, or Tare. Can be changed later via Reconfigure."
+          "control_mode": "Choose monitoring only, safe stop/pause/tare buttons (default), or full controls."
         }
       },
       "reauth_confirm": {
@@ -40,22 +40,22 @@
           "port": "Port",
           "pairing_code": "6-digit pairing code",
           "qr_text": "QR pairing text (optional)",
-          "sensor_only": "Sensor only (disable controls)"
+          "control_mode": "Control mode"
         },
         "data_description": {
-          "sensor_only": "Sensor only: won't expose or allow active commands like Pause, Stop, or Tare. Can be changed later via Reconfigure."
+          "control_mode": "Choose monitoring only, safe stop/pause/tare buttons (default), or full controls."
         }
       },
       "reconfigure": {
         "title": "Reconfigure Toque Companion",
-        "description": "Update the robot's local IP address or port (verified via cryptographic proof before sending the token), and choose whether to run in sensor-only mode.",
+        "description": "Update the robot's local IP address or port (verified via cryptographic proof before sending the token), and choose the Home Assistant control mode.",
         "data": {
           "host": "Robot IP address",
           "port": "Port",
-          "sensor_only": "Sensor only (disable controls)"
+          "control_mode": "Control mode"
         },
         "data_description": {
-          "sensor_only": "Sensor only: won't expose or allow active commands like Pause, Stop, or Tare."
+          "control_mode": "Choose monitoring only, safe stop/pause/tare buttons (default), or full controls."
         }
       }
     },
@@ -80,6 +80,131 @@
       "unsupported_protocol": "This discovered device is not a supported Toque Companion v1 server.",
       "reauth_successful": "Toque Companion re-paired successfully.",
       "reconfigure_successful": "Toque Companion configuration updated."
+    }
+  },
+  "selector": {
+    "control_mode": {
+      "options": {
+        "read_only": "Read-only (sensors and events only)",
+        "safe": "Safe controls (pause, stop, tare - default)",
+        "full": "Full controls (adds resume, dismiss, start, adjust, recipes)"
+      }
+    },
+    "accessory": {
+      "options": {
+        "blade": "Blade",
+        "whisk": "Whisk"
+      }
+    },
+    "theme": {
+      "options": {
+        "dark": "Dark",
+        "light": "Light"
+      }
+    }
+  },
+  "services": {
+    "start_manual_cooking": {
+      "name": "Start manual cooking",
+      "description": "Start a manual cooking job on the robot (requires Full controls mode and Launch from phone enabled on the robot).",
+      "fields": {
+        "device_id": {
+          "name": "Robot",
+          "description": "Target Toque Companion device (optional when only one robot is configured)."
+        },
+        "seconds": {
+          "name": "Duration",
+          "description": "Cooking duration in seconds (5 to 5940)."
+        },
+        "temp_c": {
+          "name": "Temperature",
+          "description": "Target temperature in °C (0 for no heating, or a value supported by the robot)."
+        },
+        "speed": {
+          "name": "Speed",
+          "description": "Blade speed level (0 to 10; 0 heats without stirring up to the robot's no-stir limit)."
+        },
+        "reverse": {
+          "name": "Reverse rotation",
+          "description": "Spin the blade in reverse."
+        },
+        "accessory": {
+          "name": "Accessory",
+          "description": "Installed accessory (blade or whisk)."
+        }
+      }
+    },
+    "adjust_cooking": {
+      "name": "Adjust cooking",
+      "description": "Adjust speed, temperature, duration, or reverse direction of a running or paused single-phase manual job (Full controls mode).",
+      "fields": {
+        "device_id": {
+          "name": "Robot",
+          "description": "Target Toque Companion device (optional when only one robot is configured)."
+        },
+        "speed": {
+          "name": "Speed",
+          "description": "New blade speed level (0 to 10)."
+        },
+        "temp_c": {
+          "name": "Temperature",
+          "description": "New target temperature in °C (0 for no heating, or a value supported by the robot)."
+        },
+        "total_seconds": {
+          "name": "Total duration",
+          "description": "New total duration in seconds (mutually exclusive with Add seconds)."
+        },
+        "add_seconds": {
+          "name": "Add seconds",
+          "description": "Seconds to add to or subtract from the current duration (mutually exclusive with Total duration)."
+        },
+        "reverse": {
+          "name": "Reverse rotation",
+          "description": "Enable or disable reverse blade rotation."
+        }
+      }
+    },
+    "send_recipe": {
+      "name": "Send recipe to robot",
+      "description": "Place a recipe on the robot home screen so it is ready to launch manually (never starts cooking).",
+      "fields": {
+        "device_id": {
+          "name": "Robot",
+          "description": "Target Toque Companion device (optional when only one robot is configured)."
+        },
+        "recipe_id": {
+          "name": "Recipe ID",
+          "description": "Toque recipe identifier."
+        }
+      }
+    },
+    "remove_waiting_recipe": {
+      "name": "Remove waiting recipe",
+      "description": "Dismiss the waiting recipe from the robot home screen (Full controls mode).",
+      "fields": {
+        "device_id": {
+          "name": "Robot",
+          "description": "Target Toque Companion device (optional when only one robot is configured)."
+        }
+      }
+    },
+    "set_appearance": {
+      "name": "Set robot appearance",
+      "description": "Change the robot screen accent color and/or theme when idle on the Home screen (Full controls mode).",
+      "fields": {
+        "device_id": {
+          "name": "Robot",
+          "description": "Target Toque Companion device (optional when only one robot is configured)."
+        },
+        "accent": {
+          "name": "Accent color",
+          "description": "Hex color in #RRGGBB format."
+        },
+        "theme": {
+          "name": "Theme",
+          "description": "Dark or light theme."
+        }
+      }
     }
   },
   "entity": {
@@ -170,6 +295,9 @@
       },
       "turbo": {
         "name": "Turbo"
+      },
+      "read_only": {
+        "name": "Read-only on robot"
       }
     },
     "button": {
@@ -181,6 +309,15 @@
       },
       "tare": {
         "name": "Tare scale"
+      },
+      "resume": {
+        "name": "Resume"
+      },
+      "clear": {
+        "name": "Dismiss ended job"
+      },
+      "stop_recipe": {
+        "name": "Stop guided recipe"
       }
     },
     "event": {
