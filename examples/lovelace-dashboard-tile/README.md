@@ -1,18 +1,23 @@
-# Toque Companion — Interactive Monsieur Cuisine Connect Dashboard Tile (v0.4.0 Layout A)
+# Toque Companion — Interactive Monsieur Cuisine Connect Dashboard Tile (v0.4.0 Layouts A & B)
 
-A ready-to-use, 100% vector Home Assistant Lovelace card for **[Toque Companion](https://github.com/gornog/toque-companion-homeassistant)** and **[Toque](https://github.com/Wuki60/MrCuisineVibeConnect)** on the **Silvercrest Monsieur Cuisine Connect (SKMC 1100 / 1200)**.
+A ready-to-use, 100% vector Home Assistant Lovelace card package for **[Toque Companion](https://github.com/gornog/toque-companion-homeassistant)** and **[Toque](https://github.com/Wuki60/MrCuisineVibeConnect)** on the **Silvercrest Monsieur Cuisine Connect (SKMC 1100 / 1200)**.
 
+> **Try it live:** **[Interactive v0.4.0 Lovelace Card Showcase & YAML Generator](https://gornog.github.io/toque-companion-homeassistant/)** — preview every simulated state (active guided recipe, steaming preheat, waiting recipe, deep sleep standby, read-only lock, idle) across both **Layout A** and **Layout B**, customize your entity prefix, and copy or download the validated EN/FR YAML.
+>
 > **Example only.** This tile is a community example of how to build an interactive dashboard on top of the `toque_companion` entities. It is not part of the integration itself and needs `custom:button-card` from the Marketplace/HACS. Verified with `tools/validate_card.py` against all `v0.4.0` entities and states.
 
 ![Toque Companion Dashboard Tile](preview/live-preview.png)
 
 ## Highlights
 
+- **Two Layouts (EN & FR Ready)**:
+  - **Layout A (`toque-card.yaml` / `toque-card-fr.yaml`)** — single `picture-elements` card (`1200×920`) expanding the bottom-left context box to embed `image.<p>recipe_photo`, 2-line step text, metadata chips, and the mutually exclusive `Stop recipe` / `🔒 Read-only` slot (while always preserving the top-right `Step X/Y` badge).
+  - **Layout B (`toque-card-layout-b.yaml` / `toque-card-layout-b-fr.yaml`)** — `vertical-stack` pairing the classic spacious `1024×600` screen (with `Step X/Y` top-right and `🔒 Read-only` bottom-right of the compact context bar when locked) with a conditional **4:3 Recipe Hero Drawer** (full step instructions, steaming preheat banner, weighing target progress bar, metadata strip) and guarded conditional Full-mode action pills (**Skip preheat**, **Stop recipe**, **Remove waiting**).
 - **Crisp Native Vector Hardware Frame** (`www/toque/monsieur-cuisine-connect-frame.svg`, `1200×920`): Lightweight, Retina-sharp SVG frame with brushed stainless-steel bowl detail, slim white console bezel, and centered brushed-silver rotary dial with glowing halo ring.
-- **Faithful Toque v0.14–v0.17 Screen (Layout A)** (`1024×600` SVG): Uses Toque's official `Ui.kt` palette (`#16294A → #0D1A31 → #070E1B`, `#131D2E`, `#FF8A3D`, `#5CC8FF`, `#3DDC97`, `#FFC14D`, `#FF5A5F`), 270° `TempRing` arc with target tick, 10 RPM speed bars + live measured RPM readout, scale weight + stability (`—` / unavailable in deep sleep), top-bar `Standby` chip and `HARDWARE`/`DEMO` mode tag, **steaming preheat badge**, and an **expanded recipe preview card** embedding **`image.<p>recipe_photo`** with a rounded thumbnail, 2-line step instructions, weighing/metadata chips (`servings · steps · min`), and step badge preserved even during robot-side read-only lock (`🔒 Read-only` moves to the bottom-right action slot).
-- **30 Core Entities + 4 Optional Full-Mode Controls**: Safe-mode **Pause**, **Stop**, and **Tare** buttons are always shown (auto-dimmed when `unavailable`). In **Full controls** mode, **Resume** (overlays Pause when paused), **Clear** (overlays Stop when ended), **Skip preheat** (bottom of TIME card during steaming preheat), and **Stop recipe** (bottom-right slot of the recipe card, mutually exclusive with `🔒 Read-only`) appear automatically when allowed by the robot and become click-through (`display: none; pointer-events: none`) otherwise.
-- **Minimal Dependencies**: Uses Home Assistant's built-in `picture-elements` card plus **`custom:button-card`** (from HACS). No `card-mod` required.
-- **EN & FR Ready + Prefix Generator**: Ships with standalone `toque-card.yaml` (English) and `toque-card-fr.yaml` (French), plus `tools/generate_card.py` to regenerate for any Home Assistant entity prefix.
+- **Faithful Toque v0.14–v0.17 Screen**: Uses Toque's official `Ui.kt` palette (`#16294A → #0D1A31 → #070E1B`, `#131D2E`, `#FF8A3D`, `#5CC8FF`, `#3DDC97`, `#FFC14D`, `#FF5A5F`), 270° `TempRing` arc with target tick, 10 RPM speed bars + live measured RPM readout, scale weight + stability (`—` / unavailable in deep sleep), top-bar `Standby` chip and `HARDWARE`/`DEMO` mode tag, and **steaming preheat badge**.
+- **30 Core Entities + 4 Optional Full-Mode Controls**: Safe-mode **Pause**, **Stop**, and **Tare** buttons are always shown (auto-dimmed when `unavailable`). In **Full controls** mode, **Resume** (overlays Pause when paused), **Clear** (overlays Stop when ended), **Skip preheat** (bottom of TIME card during steaming preheat), and **Stop recipe** (bottom-right slot of Layout A or Hero Drawer action row in Layout B) appear automatically when allowed by the robot and stay click-through (`display: none; pointer-events: none`) or conditionally hidden when locked read-only.
+- **Minimal Dependencies**: Uses Home Assistant's built-in `picture-elements`, `vertical-stack`, `horizontal-stack`, and `conditional` cards plus **`custom:button-card`** (from HACS). No `card-mod` required.
+- **Prefix Generator**: `tools/generate_card.py` supports `--layout A|B`, `--lang en|fr`, `--prefix`, and `--asset-base`.
 
 ---
 
@@ -25,13 +30,14 @@ A ready-to-use, 100% vector Home Assistant Lovelace card for **[Toque Companion]
    - `/config/www/toque/monsieur-cuisine-connect-frame.svg`
    - `/config/www/toque/touch-target.svg`
 3. **Check your entity prefix** in **Developer Tools → States**:
-   - Example: if your status sensor is `sensor.monsieur_cuisine_connect_status`, your prefix is `monsieur_cuisine_connect_` (the default in `toque-card.yaml` and `toque-card-fr.yaml`).
-   - If Home Assistant included an area name (e.g. `sensor.my_area_monsieur_cuisine_connect_status`), generate a custom YAML in one command:
+   - Example: if your status sensor is `sensor.monsieur_cuisine_connect_status`, your prefix is `monsieur_cuisine_connect_` (the default in the bundled YAML files).
+   - You can customize it right inside the **[interactive GitHub Pages showcase](https://gornog.github.io/toque-companion-homeassistant/)** or run:
      ```bash
-     python tools/generate_card.py --prefix my_area_monsieur_cuisine_connect_ --lang en --out my-toque-card.yaml
+     python tools/generate_card.py --layout A --prefix my_area_monsieur_cuisine_connect_ --lang en --out my-toque-card.yaml
+     python tools/generate_card.py --layout B --prefix my_area_monsieur_cuisine_connect_ --lang en --out my-toque-card-layout-b.yaml
      ```
 4. **Add to your dashboard**:
-   - Edit your view → **Add card** → **Manual** → paste the contents of `toque-card.yaml` (or `toque-card-fr.yaml` / your generated file).
+   - Edit your view → **Add card** → **Manual** → paste the contents of `toque-card.yaml` / `toque-card-layout-b.yaml` (or French `-fr` equivalents / your generated file).
    - **Recommended layout**: In Home Assistant **Sections** views (`max_columns: 3`), place this card inside a **2-column section** (`column_span: 2`) so the `Pause`, `Stop`, `Tare`, and recipe preview stay large and touch-friendly on desktop and wall tablets.
 5. **Hard-refresh your browser** (`Ctrl+Shift+R`) if `/local/toque/...` SVGs do not appear immediately.
 
@@ -41,12 +47,14 @@ A ready-to-use, 100% vector Home Assistant Lovelace card for **[Toque Companion]
 
 | Path | Description |
 | --- | --- |
-| `toque-card.yaml` | Standalone English Lovelace card (`prefix: monsieur_cuisine_connect_`, Layout A) |
-| `toque-card-fr.yaml` | Standalone French Lovelace card (`prefix: monsieur_cuisine_connect_`, Layout A) |
+| `toque-card.yaml` | Standalone English Lovelace card (`prefix: monsieur_cuisine_connect_`, **Layout A**) |
+| `toque-card-fr.yaml` | Standalone French Lovelace card (`prefix: monsieur_cuisine_connect_`, **Layout A**) |
+| `toque-card-layout-b.yaml` | Standalone English Lovelace `vertical-stack` card with Hero Drawer (**Layout B**) |
+| `toque-card-layout-b-fr.yaml` | Standalone French Lovelace `vertical-stack` card with Hero Drawer (**Layout B**) |
 | `www/toque/monsieur-cuisine-connect-frame.svg` | Native `1200×920` vector hardware frame |
 | `www/toque/touch-target.svg` | Transparent `100×100` hit-target SVG for `more-info` regions |
-| `tools/generate_card.py` | CLI generator supporting `--prefix`, `--lang (en\|fr)`, and `--asset-base` |
-| `tools/validate_card.py` | Offline YAML, SVG XML, and Node.js state/button test suite |
+| `tools/generate_card.py` | CLI generator supporting `--layout (A\|B)`, `--prefix`, `--lang (en\|fr)`, and `--asset-base` |
+| `tools/validate_card.py` | Offline YAML, SVG XML, and Node.js state/drawer/button test suite for all 4 cards |
 | `AGENTS.md` | Step-by-step installation and customization instructions for AI coding agents |
 | `preview/` | Sample Layout A idle and running screen SVGs (plus live card screenshot) |
 

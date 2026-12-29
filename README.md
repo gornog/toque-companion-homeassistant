@@ -4,6 +4,7 @@
 [![GitHub Release](https://img.shields.io/github/v/release/gornog/toque-companion-homeassistant?style=for-the-badge&logo=github)](https://github.com/gornog/toque-companion-homeassistant/releases/latest)
 [![Validate](https://img.shields.io/github/actions/workflow/status/gornog/toque-companion-homeassistant/validate.yml?branch=main&label=Validate&style=for-the-badge&logo=githubactions&logoColor=white)](https://github.com/gornog/toque-companion-homeassistant/actions/workflows/validate.yml)
 [![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2026.3%2B-41BDF5.svg?style=for-the-badge&logo=home-assistant&logoColor=white)](https://www.home-assistant.io/)
+[![Live Card Demo](https://img.shields.io/badge/Live%20Card%20Demo-GitHub%20Pages-FF8A3D.svg?style=for-the-badge&logo=githubpages&logoColor=white)](https://gornog.github.io/toque-companion-homeassistant/)
 [![License](https://img.shields.io/github/license/gornog/toque-companion-homeassistant?style=for-the-badge)](LICENSE)
 
 Custom Home Assistant integration for **stock official [Toque](https://github.com/Wuki60/MrCuisineVibeConnect) (v0.10.0+)** on the Lidl **Monsieur Cuisine Connect** (`SKMC 1100` / `SKMC 1200`) and **Monsieur Cuisine Smart**, using the official **Toque Compagnon v1** local HTTP API (`port 8088`).
@@ -96,7 +97,7 @@ Copy `custom_components/toque_companion` into your Home Assistant `config/custom
    - **Control mode** (can be changed anytime via **Reconfigure**):
      - **Read-only**: exposes sensors and events only; no control buttons created and all commands blocked.
      - **Safe controls (default)**: exposes **Pause**, **Stop**, and **Tare scale** buttons plus the `set_appearance` action.
-     - **Full controls**: adds **Resume**, **Dismiss ended job**, **Stop guided recipe** buttons plus Home Assistant actions (`start_manual_cooking`, `adjust_cooking`, `send_recipe`, `remove_waiting_recipe`).
+     - **Full controls**: adds **Resume**, **Dismiss ended job**, **Stop guided recipe**, and **Skip preheat** buttons plus Home Assistant actions (`start_manual_cooking`, `adjust_cooking`, `send_recipe`, `remove_waiting_recipe`, `set_recipe_notes`, `set_recipe_image`).
 
    ![Pair Toque Companion configuration dialog](docs/images/config-pair-dialog.png)
 
@@ -176,7 +177,12 @@ Each button's availability tracks robot read-only state and `state.can.<action>.
 
 ## Dashboard example (Lovelace)
 
-A ready-to-use interactive dashboard tile is in [`examples/lovelace-dashboard-tile`](examples/lovelace-dashboard-tile): a vector Monsieur Cuisine Connect frame with a faithful Toque screen driven live by this integration's entities, plus tappable **Pause / Stop / Tare** buttons (English and French YAML, entity-prefix generator, offline validator).
+- **Try it live:** **[Interactive v0.4.0 Lovelace Card Showcase & YAML Generator](https://gornog.github.io/toque-companion-homeassistant/)** — simulate every v0.4.0 state (active guided recipe, steaming preheat, waiting recipe, deep sleep standby, read-only lock, idle), switch EN/FR & Safe/Full modes, customize your entity prefix, and copy or download the validated YAML for **both layouts**.
+
+Ready-to-use interactive dashboard tiles are in [`examples/lovelace-dashboard-tile`](examples/lovelace-dashboard-tile): a vector Monsieur Cuisine Connect frame with a faithful Toque screen driven live by this integration's entities, plus tappable **Pause / Stop / Tare** (and conditional Full-mode **Resume / Clear / Skip preheat / Stop recipe / Remove waiting**) controls in English and French, with an entity-prefix generator and offline validator:
+
+- **Layout A** (`toque-card.yaml` / `toque-card-fr.yaml`) — single `picture-elements` card with an embedded `image.<p>recipe_photo` thumbnail, 2-line step text, and mutually exclusive `Stop recipe` / `🔒 Read-only` slot (keeping the `Step X/Y` badge visible).
+- **Layout B** (`toque-card-layout-b.yaml` / `toque-card-layout-b-fr.yaml`) — `vertical-stack` pairing the classic spacious `1024×600` screen with a conditional **4:3 Recipe Hero Drawer** (full step instructions, preheat banner, weighing target progress bar, metadata strip) and guarded action pills.
 
 ![Toque Companion dashboard tile](examples/lovelace-dashboard-tile/preview/live-preview.png)
 

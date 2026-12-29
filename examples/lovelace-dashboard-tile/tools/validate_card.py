@@ -67,15 +67,78 @@ def _extract_style_prop(card_styles: list, prop: str) -> str:
     raise AssertionError(f'Missing styles.card property {prop!r}')
 
 
+def _has_read_only_guard(conditions: list, ro_entity: str) -> bool:
+    for c in conditions or []:
+        if (
+            isinstance(c, dict)
+            and c.get('condition') == 'state'
+            and c.get('entity') == ro_entity
+            and c.get('state_not') == 'on'
+        ):
+            return True
+    return False
+
+
 def validate_card(card_path: Path) -> dict:
     card = yaml.safe_load(card_path.read_text(encoding='utf8'))
-    assert card.get('type') == 'picture-elements', f'{card_path}: expected picture-elements'
-    assert str(card.get('image', '')).endswith('/monsieur-cuisine-connect-frame.svg')
+    card_type = card.get('type')
+    assert card_type in ('picture-elements', 'vertical-stack'), (
+        f'{card_path}: expected picture-elements or vertical-stack, got {card_type}'
+    )
 
-    screen = next(e for e in card['elements'] if e.get('name') == 'Monsieur Cuisine Connect Toque screen')
+    is_layout_b = card_type == 'vertical-stack'
+    drawer_js = None
+    if is_layout_b:
+        stack_cards = card.get('cards') or []
+        assert len(stack_cards) == 3, f'{card_path}: expected 3 cards in vertical-stack, found {len(stack_cards)}'
+        frame_card, drawer_cond, actions_cond = stack_cards
+        assert frame_card.get('type') == 'picture-elements', f'{card_path}: card 1 must be picture-elements'
+        assert drawer_cond.get('type') == 'conditional', f'{card_path}: card 2 must be conditional'
+        drawer_card = drawer_cond.get('card') or {}
+        assert drawer_card.get('type') == 'custom:button-card'
+        assert drawer_card.get('name') == 'Monsieur Cuisine Connect Recipe Hero Drawer'
+        drawer_js = drawer_card['custom_fields']['hero'][3:-3]
+        assert actions_cond.get('type') == 'conditional', f'{card_path}: card 3 must be conditional'
+        actions_stack = actions_cond.get('card') or {}
+        assert actions_stack.get('type') == 'horizontal-stack', f'{card_path}: card 3 must wrap horizontal-stack'
+        action_cards = actions_stack.get('cards') or []
+        assert len(action_cards) == 3, f'{card_path}: expected 3 conditional action cards, found {len(action_cards)}'
+    else:
+        frame_card = card
+
+    assert str(frame_card.get('image', '')).endswith('/monsieur-cuisine-connect-frame.svg')
+
+    screen = next(e for e in frame_card['elements'] if e.get('name') == 'Monsieur Cuisine Connect Toque screen')
     m = re.search(r'''const P = (["'])([^"']+)\1;''', screen['custom_fields']['screen'])
     assert m, 'Could not find entity prefix P in screen JS'
     prefix = m.group(2)
+
+    if is_layout_b:
+        ro_entity = f'binary_sensor.{prefix}read_only_on_robot'
+        assert _has_read_only_guard(actions_cond.get('conditions'), ro_entity), (
+            f'{card_path}: outer actions card must guard on {ro_entity} state_not: on'
+        )
+        seen_actions = set()
+        for ac in action_cards:
+            assert ac.get('type') == 'conditional', f'{card_path}: action card must be conditional'
+            assert _has_read_only_guard(ac.get('conditions'), ro_entity), (
+                f'{card_path}: conditional action card must guard on {ro_entity} state_not: on'
+            )
+            tap = (ac.get('card') or {}).get('tap_action') or {}
+            perf = tap.get('perform_action')
+            target = ((tap.get('target') or {}).get('entity_id')) or ''
+            if perf == 'button.press':
+                seen_actions.add(target)
+            elif perf == 'toque_companion.remove_waiting_recipe':
+                seen_actions.add('remove_waiting_recipe')
+        expected_actions = {
+            f'button.{prefix}skip_preheat',
+            f'button.{prefix}stop_guided_recipe',
+            'remove_waiting_recipe',
+        }
+        assert seen_actions == expected_actions, (
+            f'{card_path}: expected actions {sorted(expected_actions)}, found {sorted(seen_actions)}'
+        )
 
     expected = {tmpl.format(p=prefix) for tmpl in EXPECTED_SUFFIXES}
     optional_btns = {tmpl.format(p=prefix) for tmpl in OPTIONAL_FULL_BUTTONS}
@@ -92,14 +155,24 @@ def validate_card(card_path: Path) -> dict:
     assert not missing, f'{card_path}: missing entities {sorted(missing)}'
 
     core_btn_ids = {f'button.{prefix}pause', f'button.{prefix}stop', f'button.{prefix}tare_scale'}
-    core_btns = [e for e in card['elements'] if e.get('type') == 'custom:button-card' and e.get('entity') in core_btn_ids]
+    core_btns = [e for e in frame_card['elements'] if e.get('type') == 'custom:button-card' and e.get('entity') in core_btn_ids]
     assert len(core_btns) == 3, f'{card_path}: expected 3 core buttons, found {len(core_btns)}'
     for b in core_btns:
         assert b['tap_action']['action'] == 'perform-action'
         assert b['tap_action']['perform_action'] == 'button.press'
 
-    cond_btns = [e for e in card['elements'] if e.get('type') == 'custom:button-card' and e.get('entity') in optional_btns]
-    assert len(cond_btns) == 4, f'{card_path}: expected 4 conditional Full-mode buttons, found {len(cond_btns)}'
+    cond_btns = [e for e in frame_card['elements'] if e.get('type') == 'custom:button-card' and e.get('entity') in optional_btns]
+    expected_cond_count = 3 if is_layout_b else 4
+    assert len(cond_btns) == expected_cond_count, (
+        f'{card_path}: expected {expected_cond_count} conditional screen buttons, found {len(cond_btns)}'
+    )
+    if is_layout_b:
+        found_cond_ids = {b['entity'] for b in cond_btns}
+        assert found_cond_ids == {
+            f'button.{prefix}resume',
+            f'button.{prefix}dismiss_ended_job',
+            f'button.{prefix}skip_preheat',
+        }, f'{card_path}: unexpected Layout B screen conditional buttons {sorted(found_cond_ids)}'
     for b in cond_btns:
         assert b['tap_action']['action'] == 'perform-action'
         assert b['tap_action']['perform_action'] == 'button.press'
@@ -111,7 +184,9 @@ def validate_card(card_path: Path) -> dict:
     payload = {
         'prefix': prefix,
         'is_fr': is_fr,
+        'layout': 'B' if is_layout_b else 'A',
         'screen': screen['custom_fields']['screen'][3:-3],
+        'drawer': drawer_js,
         'core_buttons': [{'entity': b['entity'], 'label': b['name'], 'svg': b['custom_fields']['btn'][3:-3]} for b in core_btns],
         'cond_buttons': [
             {
@@ -219,8 +294,10 @@ const cases = [
     }),
     check: s => {
       if (!s.includes('3/12')) throw Error('Missing step badge 3/12');
-      if (!s.includes('320 / 450 g')) throw Error('Missing weighing chip');
-      if (!s.includes('token=abc&amp;v=1')) throw Error('Image URL not escaped properly');
+      if (t.layout === 'A') {
+        if (!s.includes('320 / 450 g')) throw Error('Missing weighing chip');
+        if (!s.includes('token=abc&amp;v=1')) throw Error('Image URL not escaped properly');
+      }
     },
   },
   // 6. Guided recipe + read_only_on_robot: on (MUST keep step 3/12 AND show Read-only pill)
@@ -262,7 +339,11 @@ const cases = [
       ['image.' + P + 'recipe_photo']: { state: '2026-12-29T12:00:00+00:00', attributes: { entity_picture: '/api/image_proxy/wait.jpg', source: 'waiting' } },
     }),
     check: s => {
-      if (!s.includes('35 min')) throw Error('Missing waiting recipe minutes chip');
+      if (t.layout === 'A') {
+        if (!s.includes('35 min')) throw Error('Missing waiting recipe minutes chip');
+      } else {
+        if (!s.includes('Courgette velouté')) throw Error('Missing waiting recipe title on screen');
+      }
     },
   },
   // 9. Deep sleep standby
@@ -324,7 +405,51 @@ for (const b of t.cond_buttons) {
     throw Error('Conditional button must be hidden when read_only_on_robot is on: ' + b.entity);
   }
 }
-console.log(JSON.stringify({ cases: cases.length + t.core_buttons.length * 3 + t.cond_buttons.length, svgs }));
+let drawerCasesRun = 0;
+if (t.drawer) {
+  const drawerFn = new Function('states', t.drawer);
+  const lockNote = t.is_fr ? 'Commandes verrouillées sur le robot' : 'Controls locked on robot screen';
+  const drawerChecks = [
+    {
+      name: 'guided_recipe_photo',
+      states: cases.find(c => c.name === 'guided_recipe_photo').states,
+      check: h => {
+        if (!h.includes('3/12')) throw Error('Drawer missing step badge 3/12');
+        if (!h.includes('320 / 450 g')) throw Error('Drawer missing weighing target');
+        if (!h.includes('token=abc&amp;v=1')) throw Error('Drawer image URL not escaped properly');
+      },
+    },
+    {
+      name: 'guided_recipe_read_only',
+      states: cases.find(c => c.name === 'guided_recipe_read_only').states,
+      check: h => {
+        if (!h.includes('3/12')) throw Error('Drawer read-only lock hid step badge 3/12');
+        if (!h.includes(lockNote)) throw Error('Drawer missing lock note: ' + lockNote);
+      },
+    },
+    {
+      name: 'preheating',
+      states: cases.find(c => c.name === 'preheating').states,
+      check: h => {
+        if (!h.includes('95 °C')) throw Error('Drawer missing 95 °C preheat banner');
+      },
+    },
+    {
+      name: 'waiting_recipe',
+      states: cases.find(c => c.name === 'waiting_recipe').states,
+      check: h => {
+        if (!h.includes('35 min')) throw Error('Drawer missing 35 min chip');
+      },
+    },
+  ];
+  for (const dc of drawerChecks) {
+    const h = drawerFn(dc.states);
+    if (/NaN|undefined/.test(h)) throw Error('Leaked NaN/undefined in drawer case ' + dc.name);
+    dc.check(h);
+    drawerCasesRun++;
+  }
+}
+console.log(JSON.stringify({ cases: cases.length + t.core_buttons.length * 3 + t.cond_buttons.length + drawerCasesRun, drawer_cases: drawerCasesRun, svgs }));
 """
     res = subprocess.run(['node', '-e', js], input=json.dumps(payload), text=True, capture_output=True, check=True)
     parsed = json.loads(res.stdout)
@@ -332,16 +457,18 @@ console.log(JSON.stringify({ cases: cases.length + t.core_buttons.length * 3 + t
         ET.fromstring(svg)
     return {
         'card': card_path.name,
+        'layout': 'B' if is_layout_b else 'A',
         'prefix': prefix,
         'core_entities': len(expected),
         'optional_full_buttons': len(optional_btns),
+        'drawer_cases_passed': parsed['drawer_cases'],
         'cases_and_xml_passed': parsed['cases'],
     }
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description='Validate standalone Toque Companion card YAML and SVG assets.')
-    parser.add_argument('cards', nargs='*', help='YAML card files to validate (defaults to toque-card.yaml and toque-card-fr.yaml)')
+    parser.add_argument('cards', nargs='*', help='YAML card files to validate (defaults to all 4 Layout A & B cards)')
     args = parser.parse_args()
 
     for rel in ('www/toque/monsieur-cuisine-connect-frame.svg', 'www/toque/touch-target.svg'):
@@ -349,7 +476,13 @@ def main() -> None:
         assert p.is_file(), f'Missing asset: {p}'
         ET.fromstring(p.read_text(encoding='utf8'))
 
-    targets = [Path(c) for c in args.cards] if args.cards else [PKG_ROOT / 'toque-card.yaml', PKG_ROOT / 'toque-card-fr.yaml']
+    defaults = [
+        PKG_ROOT / 'toque-card.yaml',
+        PKG_ROOT / 'toque-card-fr.yaml',
+        PKG_ROOT / 'toque-card-layout-b.yaml',
+        PKG_ROOT / 'toque-card-layout-b-fr.yaml',
+    ]
+    targets = [Path(c) for c in args.cards] if args.cards else defaults
     results = [validate_card(t) for t in targets]
     print(json.dumps({'svg_assets_valid': 2, 'cards': results}, indent=2))
 
