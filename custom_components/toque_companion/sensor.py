@@ -14,6 +14,7 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.const import (
     EntityCategory,
+    REVOLUTIONS_PER_MINUTE,
     UnitOfMass,
     UnitOfTemperature,
     UnitOfTime,
@@ -85,7 +86,29 @@ def _speed_level(c: ToqueCompanionCoordinator) -> int:
         speed = job.get("speed")
         if isinstance(speed, int):
             return speed
+    measured = dig(c.state, "machine", "speedLevel")
+    if isinstance(measured, int) and measured > 0:
+        return measured
     return 0
+
+
+def _speed_attrs(c: ToqueCompanionCoordinator) -> dict[str, Any] | None:
+    machine = c.state.get("machine")
+    if not isinstance(machine, dict):
+        return None
+    attrs: dict[str, Any] = {}
+    if isinstance(machine.get("speedLevel"), int):
+        attrs["measured_speed_level"] = machine["speedLevel"]
+    if isinstance(machine.get("rpm"), int):
+        attrs["rpm"] = machine["rpm"]
+    return attrs or None
+
+
+def _rpm(c: ToqueCompanionCoordinator) -> int | None:
+    if c.standby:
+        return None
+    val = dig(c.state, "machine", "rpm")
+    return int(val) if isinstance(val, int) else None
 
 
 def _remaining_seconds(c: ToqueCompanionCoordinator) -> int | None:
@@ -162,6 +185,7 @@ def _job_attrs(c: ToqueCompanionCoordinator) -> dict[str, Any] | None:
         "kind_label": job.get("kindLabel"),
         "state": job.get("state"),
         "ferment": bool(job.get("ferment")),
+        "preheating": bool(job.get("preheating")),
         "phase": (job.get("phaseIndex", 0) + 1) if job.get("phaseCount") else None,
         "phase_count": job.get("phaseCount"),
         "reverse": job.get("reverse"),
@@ -208,6 +232,19 @@ def _step_attrs(c: ToqueCompanionCoordinator) -> dict[str, Any] | None:
         attrs["weigh_grams"] = weigh.get("grams")
         attrs["weighed_grams"] = weigh.get("weighedG")
     return attrs
+
+
+def _waiting_attrs(c: ToqueCompanionCoordinator) -> dict[str, Any] | None:
+    waiting = c.state.get("waiting")
+    if not isinstance(waiting, dict):
+        return None
+    return {
+        "recipe_id": waiting.get("recipeId"),
+        "servings": waiting.get("servings"),
+        "step_count": waiting.get("stepCount"),
+        "total_minutes": waiting.get("totalMinutes"),
+        "has_image": bool(waiting.get("hasImage")),
+    }
 
 
 def _last_activity_attrs(c: ToqueCompanionCoordinator) -> dict[str, Any] | None:
@@ -260,6 +297,16 @@ SENSORS: tuple[ToqueCompanionSensorDescription, ...] = (
         icon="mdi:speedometer",
         needs_base_sample=True,
         value_fn=_speed_level,
+        attrs_fn=_speed_attrs,
+    ),
+    ToqueCompanionSensorDescription(
+        key="rpm",
+        native_unit_of_measurement=REVOLUTIONS_PER_MINUTE,
+        state_class=SensorStateClass.MEASUREMENT,
+        icon="mdi:rotate-right",
+        needs_base_sample=True,
+        entity_registry_enabled_default=False,
+        value_fn=_rpm,
     ),
     ToqueCompanionSensorDescription(
         key="remaining_time",
@@ -300,6 +347,7 @@ SENSORS: tuple[ToqueCompanionSensorDescription, ...] = (
         key="waiting_recipe",
         icon="mdi:book-clock-outline",
         value_fn=lambda c: _truncate(dig(c.state, "waiting", "title")),
+        attrs_fn=_waiting_attrs,
     ),
     ToqueCompanionSensorDescription(
         key="last_activity",
@@ -317,6 +365,7 @@ SENSORS: tuple[ToqueCompanionSensorDescription, ...] = (
         attrs_fn=lambda c: {
             "label": dig(c.state, "machine", "linkLabel") or None,
             "standby": bool(dig(c.state, "machine", "standby")),
+            "mode": dig(c.state, "machine", "mode") or None,
         },
     ),
     ToqueCompanionSensorDescription(

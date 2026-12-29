@@ -175,6 +175,10 @@
         "recipe_id": {
           "name": "Identifiant de recette",
           "description": "Identifiant Toque de la recette."
+        },
+        "only_if_idle": {
+          "name": "Seulement au repos",
+          "description": "Utilise POST /api/waiting/if-idle (Toque 0.14.0+) : laisse la recette en attente intacte et échoue avec waiting_conflict si le robot est occupé ou a déjà une recette en attente."
         }
       }
     },
@@ -205,6 +209,46 @@
           "description": "Thème sombre ou clair."
         }
       }
+    },
+    "set_recipe_notes": {
+      "name": "Modifier les notes d’une recette",
+      "description": "Remplace ou efface les notes en texte simple d’une recette personnelle (Toque 0.16.0+, Contrôle complet).",
+      "fields": {
+        "device_id": {
+          "name": "Robot",
+          "description": "Appareil Toque Compagnon cible (facultatif s’il n’y a qu’un seul robot configuré)."
+        },
+        "recipe_id": {
+          "name": "Identifiant de recette",
+          "description": "Identifiant d’une recette personnelle (perso-...)."
+        },
+        "notes": {
+          "name": "Notes",
+          "description": "Texte simple (2000 caractères max). Laisser vide pour effacer les notes."
+        }
+      }
+    },
+    "set_recipe_image": {
+      "name": "Modifier la photo d’une recette",
+      "description": "Envoie une photo pour une recette personnelle (Toque 0.16.0+, Contrôle complet).",
+      "fields": {
+        "device_id": {
+          "name": "Robot",
+          "description": "Appareil Toque Compagnon cible (facultatif s’il n’y a qu’un seul robot configuré)."
+        },
+        "recipe_id": {
+          "name": "Identifiant de recette",
+          "description": "Identifiant d’une recette personnelle (perso-...)."
+        },
+        "image_base64": {
+          "name": "Image (base64)",
+          "description": "Image JPEG, PNG ou WebP encodée en base64 (4 Mio maximum décodée)."
+        },
+        "content_type": {
+          "name": "Type MIME",
+          "description": "Type MIME de l’image encodée (image/jpeg, image/png ou image/webp)."
+        }
+      }
     }
   },
   "entity": {
@@ -233,6 +277,9 @@
       },
       "speed_level": {
         "name": "Vitesse"
+      },
+      "rpm": {
+        "name": "Régime de la lame"
       },
       "remaining_time": {
         "name": "Temps restant"
@@ -298,6 +345,12 @@
       },
       "read_only": {
         "name": "Lecture seule sur le robot"
+      },
+      "preheating": {
+        "name": "Préchauffage"
+      },
+      "standby": {
+        "name": "Veille profonde"
       }
     },
     "button": {
@@ -318,6 +371,14 @@
       },
       "stop_recipe": {
         "name": "Arrêter la recette guidée"
+      },
+      "skip_preheat": {
+        "name": "Passer le préchauffage"
+      }
+    },
+    "image": {
+      "recipe_image": {
+        "name": "Photo de la recette"
       }
     },
     "event": {

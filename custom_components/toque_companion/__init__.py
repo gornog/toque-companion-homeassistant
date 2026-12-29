@@ -36,6 +36,7 @@ SENSOR_ONLY_PLATFORMS: list[Platform] = [
     Platform.SENSOR,
     Platform.BINARY_SENSOR,
     Platform.EVENT,
+    Platform.IMAGE,
 ]
 
 FULL_PLATFORMS: list[Platform] = [

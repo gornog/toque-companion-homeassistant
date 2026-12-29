@@ -118,6 +118,20 @@ BINARY_SENSORS: tuple[ToqueCompanionBinarySensorDescription, ...] = (
             "client_name": dig(c.state, "me", "name") or None,
         },
     ),
+    ToqueCompanionBinarySensorDescription(
+        key="preheating",
+        device_class=BinarySensorDeviceClass.HEAT,
+        icon="mdi:thermometer-chevron-up",
+        needs_base_sample=False,
+        value_fn=lambda c: bool(dig(c.state, "job", "preheating")),
+    ),
+    ToqueCompanionBinarySensorDescription(
+        key="standby",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        icon="mdi:power-sleep",
+        needs_base_sample=False,
+        value_fn=lambda c: c.standby,
+    ),
 )
 
 

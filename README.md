@@ -16,17 +16,29 @@ Custom Home Assistant integration for **stock official [Toque](https://github.co
 
 Official Toque **0.10.0** introduced **Toque Compagnon** directly in the stock robot app (`Réglages › Téléphone › Appairer un téléphone`). This integration talks directly to that official API:
 
-- **No custom firmware fork or MQTT broker required** - runs against stock official Toque `0.10.0+` (and supports automatic Wi-Fi discovery via `_toque._tcp` in `0.11.0+`, plus `0.12.0`/`0.13.0` fields `weightValid`, `heating`, `suspendedSession`, `job.ferment`, auto-naming to `Home Assistant`, and robot-side read-only recognition).
+- **No custom firmware fork or MQTT broker required** - runs against stock official Toque `0.10.0+` (and supports automatic Wi-Fi discovery via `_toque._tcp` in `0.11.0+`, `0.12.0`/`0.13.0` fields `weightValid`, `heating`, `suspendedSession`, `job.ferment`, auto-naming to `Home Assistant`, robot-side read-only recognition, `0.14.0+` steaming preheat skip, conditional `if-idle` recipe send, `standby`/`speedLevel`/`rpm`/`mode`, and `0.16.0+` recipe photo/notes APIs).
 - **Real-time local push** via a single bounded long-poll loop (`GET /api/state?since=<rev>&wait=20&replace=1`) + journal alerts (`GET /api/journal`).
 - **Cryptographic robot identity proof (`POST /api/prove`)** verified in constant time (HMAC-SHA256) before sending the bearer token initially, after network errors, or when updating the robot IP. If proof fails, the token is never transmitted.
-- **3-tier control modes + robot-side Read-only recognition**: choose **Read-only** (monitoring only), **Safe controls** (default: **Pause**, **Stop**, **Tare** only), or **Full controls** (adds **Resume**, **Dismiss ended job**, **Stop guided recipe**, and HA actions for manual cooking, adjusting, waiting recipes, and appearance). Every button and action strictly respects the robot's `state.can.*` flags, *Launch from phone* switch, and Toque `0.12.0+` robot-side *Read only* lock.
+- **3-tier control modes + robot-side Read-only recognition**: choose **Read-only** (monitoring only), **Safe controls** (default: **Pause**, **Stop**, **Tare** only), or **Full controls** (adds **Resume**, **Dismiss ended job**, **Stop guided recipe**, **Skip preheat**, and HA actions for manual cooking, adjusting, waiting recipes, recipe notes/photos, and appearance). Every button and action strictly respects the robot's `state.can.*` flags, *Launch from phone* switch, and Toque `0.12.0+` robot-side *Read only* lock.
 - **Full French and English UI** (`fr` / `en`) and **redacted diagnostics**.
+
+### Toque Companion vs Built-in MQTT in Toque 0.17.0+
+
+Toque `0.17.0` added an optional built-in **read-only MQTT publisher** (*Settings › Phone › Home Assistant*). Both work alongside each other, with different trade-offs:
+
+| Feature | Toque Companion (this integration) | Built-in MQTT (Toque 0.17.0+) |
+|---|---|---|
+| MQTT broker required | **No** (direct local HTTP push) | Yes |
+| Controls & HA actions | **3 tiers** (read-only / safe / full) + appearance, preheat skip, waiting recipes, notes & photos | Read-only only |
+| Auto-discovery | Zeroconf (`_toque._tcp`) | MQTT Discovery |
+| Cooking alert events | `event.<robot>_cooking` (journal alerts) | Not included |
+| Recipe photo entity | **`image.<robot>_recipe_photo`** (via `GET /api/recipes/{id}/image`) | `image` entity (base64 JPEG) |
 
 ---
 
 ## Prerequisites
 
-- A Monsieur Cuisine running **official Toque v0.10.0 or newer** (`protocol: 1` verified on `v0.10.0` - `v0.13.0`; mDNS `_toque._tcp` requires **v0.11.0+**, `weightValid`/`heating`/`suspendedSession`/read-only/auto-rename require **v0.12.0+**, and `job.ferment`/deep sleep require **v0.13.0+**).
+- A Monsieur Cuisine running **official Toque v0.10.0 or newer** (`protocol: 1` verified against `v0.10.0` - `v0.17.0`; mDNS `_toque._tcp` requires **v0.11.0+**, `weightValid`/`heating`/`suspendedSession`/read-only/auto-rename require **v0.12.0+**, `job.ferment`/deep sleep require **v0.13.0+**, `skip-preheat`/`waiting/if-idle`/`standby`/`speedLevel`/`rpm`/`mode` require **v0.14.0+**, and own-recipe photo/notes uploads require **v0.16.0+**).
 - Home Assistant **2026.3.0+** (tested against Home Assistant OS `2026.11.2`).
 - Robot and Home Assistant on the **same local network**.
 
@@ -110,21 +122,26 @@ Copy `custom_components/toque_companion` into your Home Assistant `config/custom
 | **Temperature** (`temperature`) | Bowl temperature (°C) | `unknown` below 37 °C on Connect or when `tempKnown=false` on Smart |
 | **Target temperature** (`target_temperature`) | Target temperature (°C) | |
 | **Weight** (`weight`) | Scale reading (g) | `unknown` when Toque `0.12.0+` reports `weightValid=false` |
-| **Speed level** (`speed_level`) | Active job speed level (`0`–`10`) | `0` when idle |
+| **Speed level** (`speed_level`) | Active job speed level (`0`–`10`), falling back to `machine.speedLevel` (`0.14.0+`) | Attributes: `measured_speed_level`, `rpm` |
+| **Blade speed** (`rpm`, disabled by default) | Measured blade speed in RPM (`0.14.0+`) | `unknown` during deep sleep |
 | **Time remaining** (`remaining_time`) | Remaining program duration (s, displayed in min) | |
-| **Estimated end** (`estimated_end`) | End timestamp while `job.counting` is true | Cleared when paused or idle |
-| **Program** (`job_label`) | Active or ended program title | Attributes: `kind`, `state`, `ferment`, `phase`, `reverse`, `accessory`, `pause_reason`, `end_reason` |
+| **Estimated end** (`estimated_end`) | End timestamp while `job.counting` is true | Cleared when paused, preheating, or idle |
+| **Program** (`job_label`) | Active or ended program title | Attributes: `kind`, `state`, `ferment`, `preheating`, `phase`, `reverse`, `accessory`, `pause_reason`, `end_reason` |
 | **Current recipe** (`recipe`) | Guided recipe title (falls back to `suspendedSession` on Toque `0.12.0+`) | Attributes: `recipe_id`, `servings`, `step_count`, `waiting_for`, `suspended` |
 | **Step** (`step_number`) | Current guided step (`n/N`) | Stays populated while `suspended=true` |
 | **Current step** (`current_step`) | Step text (truncated to 255 chars; full text in unrecorded `text` attribute) | Includes `machine_summary`, weighing target, and `suspended` |
-| **Waiting recipe** (`waiting_recipe`) | Recipe waiting on robot home screen | |
+| **Waiting recipe** (`waiting_recipe`) | Recipe waiting on robot home screen | Attributes: `recipe_id`, `servings`, `step_count`, `total_minutes`, `has_image` |
 | **Last activity** (`last_activity`) | Last finished activity title | Attributes: `kind`, `outcome`, `summary` |
-| **Base link** (`link_state`, diagnostic) | `offline`, `arming`, `ready`, `lost` | Attribute: `standby` (deep sleep on Connect `0.13.0+`) |
+| **Base link** (`link_state`, diagnostic) | `offline`, `arming`, `ready`, `lost` | Attributes: `label`, `standby` (deep sleep `0.14.0+`), `mode` (`HARDWARE`/`DEMO`/`TWIN`) |
 | **Fault message** (`fault_message`, diagnostic) | Active latched fault text | Attribute: `code` |
 
 ### Binary sensors
 
-- **Lid open** (`lid_open`), **Bowl present** (`bowl_present`), **Motor** (`motor`), **Heater** (`heater`, uses `machine.heating` on Toque `0.12.0+` with `heaterOn` attribute), **Hot contents** (`hot`, >= 60 °C), **Scale stable** (`scale_stable`), **Fault** (`fault`), **Turbo** (`turbo`, disabled by default), **Read-only on robot** (`read_only`, diagnostic).
+- **Lid open** (`lid_open`), **Bowl present** (`bowl_present`), **Motor** (`motor`), **Heater** (`heater`, uses `machine.heating` on Toque `0.12.0+` with `heaterOn` attribute), **Hot contents** (`hot`, >= 60 °C), **Scale stable** (`scale_stable`), **Fault** (`fault`), **Turbo** (`turbo`, disabled by default), **Preheating** (`preheating`, steaming preheat `0.14.0+`), **Standby** (`standby`, diagnostic deep sleep `0.14.0+`), **Read-only on robot** (`read_only`, diagnostic).
+
+### Image
+
+- **Recipe photo** (`image.<device>_recipe_photo`) — fetches and caches the photo of the active guided recipe, suspended recipe, or waiting recipe via `GET /api/recipes/{id}/image` (attributes: `recipe_id`, `recipe_title`, `source`). Available in all control modes, including Read-only.
 
 ### Control buttons & Home Assistant Actions
 
@@ -140,7 +157,14 @@ Copy `custom_components/toque_companion` into your Home Assistant `config/custom
 - **Resume** (`resume`) - `POST /api/machine/resume`
 - **Dismiss ended job** (`clear`) - `POST /api/machine/clear`
 - **Stop guided recipe** (`stop_recipe`) - `POST /api/session/stop`
-- **Actions (`Developer Tools > Actions` / automations)**: `toque_companion.start_manual_cooking` (requires robot *Launch from phone* switch; returns `standby` error during Connect deep sleep), `toque_companion.adjust_cooking`, `toque_companion.send_recipe`, `toque_companion.remove_waiting_recipe`.
+- **Skip preheat** (`skip_preheat`) - `POST /api/machine/skip-preheat` (Toque `0.14.0+`, available during steaming preheat)
+- **Actions (`Developer Tools > Actions` / automations)**:
+  - `toque_companion.start_manual_cooking` (requires robot *Launch from phone* switch; returns `standby` error during Connect deep sleep)
+  - `toque_companion.adjust_cooking`
+  - `toque_companion.send_recipe` (supports optional `only_if_idle: true` using `POST /api/waiting/if-idle` on Toque `0.14.0+`)
+  - `toque_companion.remove_waiting_recipe`
+  - `toque_companion.set_recipe_notes` (Toque `0.16.0+`, own recipes `perso-...`, plain text up to 2000 chars)
+  - `toque_companion.set_recipe_image` (Toque `0.16.0+`, own recipes `perso-...`, base64 JPEG/PNG/WebP up to 4 MiB; immediately refreshes `image.<device>_recipe_photo`)
 
 Each button's availability tracks robot read-only state and `state.can.<action>.allowed`. Refusals (`403 read_only`, `409`) and timeouts (`504 timeout` / `504 no_answer`) are surfaced cleanly without automatic retries.
 

@@ -92,6 +92,9 @@ class ToqueCompanionCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Journal alert tracking (no historical replay on startup)
         self._last_journal_seq: int = self._extract_journal_seq(initial_state)
         self._last_alert_wall_ms: int = int(initial_state.get("serverTime") or 0)
+        # Bumped when a recipe photo is uploaded via HA (Toque does not bump revision)
+        self.recipe_image_version: int = 0
+        self.uploaded_image_recipe_ids: set[str] = set()
 
         self._update_estimated_end(initial_state)
 
@@ -421,6 +424,13 @@ class ToqueCompanionCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 call=self.client.stop_recipe,
             )
             return
+        if action == "skip_preheat":
+            await self._execute_command(
+                action,
+                require_full=True,
+                call=self.client.skip_preheat,
+            )
+            return
         raise HomeAssistantError(f"Action not permitted: {action}")
 
     async def async_start_manual_cooking(
@@ -467,12 +477,16 @@ class ToqueCompanionCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ),
         )
 
-    async def async_send_recipe(self, recipe_id: str) -> None:
+    async def async_send_recipe(
+        self, recipe_id: str, *, only_if_idle: bool = False
+    ) -> None:
         """Send a recipe to wait on the robot home screen (Full controls mode only)."""
         await self._execute_command(
             "send_recipe",
             require_full=True,
-            call=lambda: self.client.send_recipe(recipe_id),
+            call=lambda: self.client.send_recipe(
+                recipe_id, only_if_idle=only_if_idle
+            ),
         )
 
     async def async_remove_waiting_recipe(self) -> None:
@@ -482,6 +496,49 @@ class ToqueCompanionCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             require_full=True,
             call=self.client.remove_waiting_recipe,
         )
+
+    async def async_set_recipe_notes(self, recipe_id: str, notes: str) -> None:
+        """Replace or clear notes on an own recipe (Full controls mode only)."""
+        await self._execute_command(
+            "set_recipe_notes",
+            require_full=True,
+            call=lambda: self.client.set_recipe_notes(recipe_id, notes),
+        )
+
+    async def async_set_recipe_image(
+        self,
+        recipe_id: str,
+        image_bytes: bytes,
+        content_type: str = "image/jpeg",
+    ) -> None:
+        """Upload a photo for an own recipe and invalidate image cache (Full controls mode)."""
+        await self._execute_command(
+            "set_recipe_image",
+            require_full=True,
+            call=lambda: self.client.set_recipe_image(
+                recipe_id, image_bytes, content_type
+            ),
+        )
+        # Toque does not bump state.revision on photo uploads
+        self.uploaded_image_recipe_ids.add(recipe_id.strip())
+        self.recipe_image_version += 1
+        self.async_update_listeners()
+
+    async def async_fetch_recipe_image(
+        self, recipe_id: str
+    ) -> tuple[bytes, str] | None:
+        """Fetch recipe image bytes, triggering reauth on 401 and returning None on errors."""
+        try:
+            return await self.client.get_recipe_image(recipe_id)
+        except CompanionAuthError:
+            self._mark_unavailable("unauthorized")
+            self.config_entry.async_start_reauth(self.hass)
+            return None
+        except CompanionError as err:
+            _LOGGER.debug(
+                "Failed to fetch recipe image for %s: %s", recipe_id, err
+            )
+            return None
 
     async def async_set_appearance(
         self, *, accent: str | None = None, theme: str | None = None

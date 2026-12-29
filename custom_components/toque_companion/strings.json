@@ -175,6 +175,10 @@
         "recipe_id": {
           "name": "Recipe ID",
           "description": "Toque recipe identifier."
+        },
+        "only_if_idle": {
+          "name": "Only if idle",
+          "description": "Send via POST /api/waiting/if-idle (Toque 0.14.0+): leaves the waiting slot intact and fails with waiting_conflict if the robot is busy or already has a waiting recipe."
         }
       }
     },
@@ -205,6 +209,46 @@
           "description": "Dark or light theme."
         }
       }
+    },
+    "set_recipe_notes": {
+      "name": "Set recipe notes",
+      "description": "Replace or clear plain-text notes on one of your own recipes (Toque 0.16.0+, Full controls mode).",
+      "fields": {
+        "device_id": {
+          "name": "Robot",
+          "description": "Target Toque Companion device (optional when only one robot is configured)."
+        },
+        "recipe_id": {
+          "name": "Recipe ID",
+          "description": "Identifier of your own recipe (perso-...)."
+        },
+        "notes": {
+          "name": "Notes",
+          "description": "Plain text (up to 2000 characters). Leave empty to clear existing notes."
+        }
+      }
+    },
+    "set_recipe_image": {
+      "name": "Set recipe photo",
+      "description": "Upload a photo for one of your own recipes (Toque 0.16.0+, Full controls mode).",
+      "fields": {
+        "device_id": {
+          "name": "Robot",
+          "description": "Target Toque Companion device (optional when only one robot is configured)."
+        },
+        "recipe_id": {
+          "name": "Recipe ID",
+          "description": "Identifier of your own recipe (perso-...)."
+        },
+        "image_base64": {
+          "name": "Image (base64)",
+          "description": "Base64-encoded JPEG, PNG, or WebP image (maximum 4 MiB decoded)."
+        },
+        "content_type": {
+          "name": "Content type",
+          "description": "MIME type of the encoded image (image/jpeg, image/png, or image/webp)."
+        }
+      }
     }
   },
   "entity": {
@@ -233,6 +277,9 @@
       },
       "speed_level": {
         "name": "Speed level"
+      },
+      "rpm": {
+        "name": "Blade speed"
       },
       "remaining_time": {
         "name": "Time remaining"
@@ -298,6 +345,12 @@
       },
       "read_only": {
         "name": "Read-only on robot"
+      },
+      "preheating": {
+        "name": "Preheating"
+      },
+      "standby": {
+        "name": "Standby"
       }
     },
     "button": {
@@ -318,6 +371,14 @@
       },
       "stop_recipe": {
         "name": "Stop guided recipe"
+      },
+      "skip_preheat": {
+        "name": "Skip preheat"
+      }
+    },
+    "image": {
+      "recipe_image": {
+        "name": "Recipe photo"
       }
     },
     "event": {
