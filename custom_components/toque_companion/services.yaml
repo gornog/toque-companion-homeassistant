@@ -103,6 +103,10 @@ send_recipe:
       example: "perso-veloute-de-potimarron"
       selector:
         text:
+    only_if_idle:
+      default: false
+      selector:
+        boolean:
 
 remove_waiting_recipe:
   fields:
@@ -128,3 +132,46 @@ set_appearance:
             - "dark"
             - "light"
           translation_key: theme
+
+set_recipe_notes:
+  fields:
+    device_id:
+      selector:
+        device:
+          integration: toque_companion
+    recipe_id:
+      required: true
+      example: "perso-veloute-de-potimarron"
+      selector:
+        text:
+    notes:
+      default: ""
+      example: "Add a pinch of nutmeg before serving."
+      selector:
+        text:
+          multiline: true
+
+set_recipe_image:
+  fields:
+    device_id:
+      selector:
+        device:
+          integration: toque_companion
+    recipe_id:
+      required: true
+      example: "perso-veloute-de-potimarron"
+      selector:
+        text:
+    image_base64:
+      required: true
+      selector:
+        text:
+          multiline: true
+    content_type:
+      default: "image/jpeg"
+      selector:
+        select:
+          options:
+            - "image/jpeg"
+            - "image/png"
+            - "image/webp"

@@ -54,10 +54,18 @@ EVENT_TYPES: list[str] = [
 # Allowed machine control actions by tier
 SAFE_ACTIONS: frozenset[str] = frozenset({"pause", "stop", "tare"})
 ALLOWED_ACTIONS: frozenset[str] = SAFE_ACTIONS
-FULL_BUTTON_KEYS: frozenset[str] = frozenset({"resume", "clear", "stop_recipe"})
-SIMPLE_MACHINE_ACTIONS: frozenset[str] = frozenset(
-    {"pause", "stop", "tare", "resume", "clear"}
+FULL_BUTTON_KEYS: frozenset[str] = frozenset(
+    {"resume", "clear", "stop_recipe", "skip_preheat"}
 )
+SIMPLE_MACHINE_ACTIONS: frozenset[str] = frozenset(
+    {"pause", "stop", "tare", "resume", "clear", "skip-preheat"}
+)
+
+# Recipe photo and notes limits (Toque 0.16.0+ POST /api/recipes/{id}/image|notes)
+MAX_RECIPE_IMAGE_BYTES = 4 * 1024 * 1024
+MAX_RECIPE_NOTES_CHARS = 2000
+RECIPE_IMAGE_TYPES: tuple[str, ...] = ("image/jpeg", "image/png", "image/webp")
+PHOTO_UPLOAD_TIMEOUT_S = 20.0
 
 # Derived robot status enum values
 ROBOT_STATUSES: list[str] = [

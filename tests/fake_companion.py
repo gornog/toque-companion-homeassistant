@@ -1,12 +1,15 @@
-"""Faithful local aiohttp fake Toque Companion v1 (0.10.0 - 0.13.0) server for deterministic tests."""
+"""Faithful local aiohttp fake Toque Companion v1 (0.10.0 - 0.17.0) server for deterministic tests."""
 
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 from dataclasses import dataclass, field
 import hmac
 import secrets
 from typing import Any
+import unicodedata
 
 from aiohttp import web
 
@@ -27,17 +30,18 @@ class PairedClient:
 
 @dataclass
 class FakeCompanionServer:
-    """In-memory Toque Companion v1 HTTP server implementing 0.10 - 0.13 endpoints."""
+    """In-memory Toque Companion v1 HTTP server implementing 0.10 - 0.17 endpoints."""
 
     robot_id: str = "a1b2c3d4e5f6"
     robot_name: str = "Monsieur Cuisine Connect"
-    app_version: str = "0.13.0"
+    app_version: str = "0.17.0"
     model: str = "mc-connect"
     protocol: int = 1
     service: str = "toque-companion"
 
     # Protocol behavior flags
     supports_rename: bool = True
+    supports_if_idle: bool = True
 
     # Pairing state
     pairing_code: str | None = None
@@ -57,6 +61,7 @@ class FakeCompanionServer:
     recorded_requests: list[tuple[str, str, dict[str, Any] | None]] = field(
         default_factory=list
     )
+    image_get_calls: list[str] = field(default_factory=list)
     active_long_polls: int = 0
     max_concurrent_long_polls: int = 0
 
@@ -65,6 +70,8 @@ class FakeCompanionServer:
         self.revision: int = 1
         self.server_time_ms: int = 1795340084000
         self.journal_entries: list[dict[str, Any]] = []
+        self.recipe_images: dict[str, tuple[bytes, str]] = {}
+        self.recipe_notes: dict[str, str] = {}
         self._rev_event = asyncio.Event()
         self._waiters: dict[str, asyncio.Event] = {}
         self._runner: web.AppRunner | None = None
@@ -92,6 +99,9 @@ class FakeCompanionServer:
             "turbo": False,
             "weightValid": True,
             "heating": False,
+            "speedLevel": 0,
+            "rpm": 0,
+            "mode": "HARDWARE",
         }
         self.job: dict[str, Any] | None = None
         self.session: dict[str, Any] | None = None
@@ -113,21 +123,26 @@ class FakeCompanionServer:
             "editRecipes": {"allowed": False, "code": "unsupported", "reason": ""},
             "setAppearance": {"allowed": True, "code": "", "reason": ""},
             "renamePhone": {"allowed": True, "code": "", "reason": ""},
+            "skipPreheat": {"allowed": False, "code": "no_preheat", "reason": "Pas de préchauffage en cours"},
         }
 
     # ------------------------------------------------------------------ lifecycle
 
     async def start(self) -> None:
-        app = web.Application()
+        app = web.Application(client_max_size=8 * 1024 * 1024)
         app.router.add_get("/api/hello", self._handle_hello)
         app.router.add_post("/api/pair", self._handle_pair)
         app.router.add_post("/api/prove", self._handle_prove)
         app.router.add_get("/api/robot", self._handle_robot)
         app.router.add_get("/api/state", self._handle_state)
         app.router.add_get("/api/journal", self._handle_journal)
+        app.router.add_get("/api/recipes/{recipe_id}/image", self._handle_get_recipe_image)
+        app.router.add_post("/api/recipes/{recipe_id}/image", self._handle_set_recipe_image)
+        app.router.add_post("/api/recipes/{recipe_id}/notes", self._handle_set_recipe_notes)
         app.router.add_post("/api/machine/{action}", self._handle_machine)
         app.router.add_post("/api/session/stop", self._handle_stop_recipe)
         app.router.add_post("/api/waiting", self._handle_send_waiting)
+        app.router.add_post("/api/waiting/if-idle", self._handle_send_waiting_if_idle)
         app.router.add_delete("/api/waiting", self._handle_remove_waiting)
         app.router.add_post("/api/robot/appearance", self._handle_appearance)
         app.router.add_post("/api/phones/me", self._handle_rename_me)
@@ -462,7 +477,8 @@ class FakeCompanionServer:
             status, code, msg = self.action_override[action]
             return self._err(status, code, msg)
 
-        perm = self.can.get(action)
+        can_key = "skipPreheat" if action == "skip-preheat" else action
+        perm = self.can.get(can_key)
         if not perm or not perm.get("allowed"):
             return self._err(
                 409,
@@ -472,6 +488,14 @@ class FakeCompanionServer:
 
         if action == "tare":
             self.machine["weightG"] = 0
+        elif action == "skip-preheat" and self.job is not None:
+            self.job["preheating"] = False
+            self.job["counting"] = True
+            self.can["skipPreheat"] = {
+                "allowed": False,
+                "code": "no_preheat",
+                "reason": "Pas de préchauffage en cours",
+            }
         elif action == "pause" and self.job is not None:
             self.job["state"] = "PAUSED"
             self.job["counting"] = False
@@ -550,7 +574,9 @@ class FakeCompanionServer:
         rev = self.bump_revision()
         return web.json_response({"ok": True, "revision": rev})
 
-    async def _handle_send_waiting(self, request: web.Request) -> web.Response:
+    async def _handle_send_waiting(
+        self, request: web.Request, *, only_if_idle: bool = False
+    ) -> web.Response:
         phone = self._authenticate(request)
         if phone is None:
             return self._err(401, "unauthorized", "Non appairé")
@@ -558,6 +584,17 @@ class FakeCompanionServer:
             return self._read_only_err()
         body = await request.json()
         self.recorded_requests.append((request.method, request.path, body))
+        if only_if_idle and (
+            self.waiting is not None
+            or self.session is not None
+            or self.suspended_session is not None
+            or self.job is not None
+        ):
+            return self._err(
+                409,
+                "waiting_conflict",
+                "Le robot est occupé ou une recette attend déjà",
+            )
         rid = str(body.get("recipeId") or "").strip()
         if not rid:
             return self._err(400, "bad_request", "Missing recipeId")
@@ -568,13 +605,93 @@ class FakeCompanionServer:
             "totalMinutes": 20,
             "servings": 4,
             "category": "Soupes",
-            "user": True,
-            "hasImage": False,
+            "user": rid.startswith("perso-"),
+            "hasImage": rid in self.recipe_images,
             "sentAt": self.server_time_ms,
         }
         self.can["removeWaiting"] = {"allowed": True, "code": "", "reason": ""}
         rev = self.bump_revision()
         return web.json_response({"ok": True, "revision": rev})
+
+    async def _handle_send_waiting_if_idle(self, request: web.Request) -> web.Response:
+        if not self.supports_if_idle:
+            return self._err(404, "not_found", "Not found")
+        return await self._handle_send_waiting(request, only_if_idle=True)
+
+    async def _handle_get_recipe_image(self, request: web.Request) -> web.Response:
+        phone = self._authenticate(request)
+        if phone is None:
+            return self._err(401, "unauthorized", "Non appairé")
+        rid = request.match_info["recipe_id"]
+        self.image_get_calls.append(rid)
+        img = self.recipe_images.get(rid)
+        if img is None:
+            return self._err(404, "not_found", "No image")
+        data, content_type = img
+        return web.Response(
+            body=data,
+            content_type=content_type,
+            headers={"Cache-Control": "private, max-age=3600"},
+        )
+
+    async def _handle_set_recipe_image(self, request: web.Request) -> web.Response:
+        phone = self._authenticate(request)
+        if phone is None:
+            return self._err(401, "unauthorized", "Non appairé")
+        if phone.read_only:
+            return self._read_only_err()
+        rid = request.match_info["recipe_id"]
+        body = await request.json()
+        self.recorded_requests.append((request.method, request.path, body))
+        if set(body.keys()) != {"type", "data"}:
+            return self._err(400, "bad_request", "Body must be type and data")
+        ctype = body.get("type")
+        data_b64 = body.get("data")
+        if ctype not in ("image/jpeg", "image/png", "image/webp") or not isinstance(
+            data_b64, str
+        ):
+            return self._err(400, "bad_request", "Invalid type or data")
+        try:
+            raw = base64.b64decode(data_b64, validate=True)
+        except (binascii.Error, ValueError):
+            return self._err(400, "bad_request", "data is not valid base64")
+        if not raw:
+            return self._err(400, "bad_request", "Empty image")
+        if len(raw) > 4 * 1024 * 1024:
+            return self._err(413, "too_large", "Photo trop lourde")
+        if not rid.startswith("perso-"):
+            return self._err(409, "not_user", "Not an own recipe")
+        if self.session is not None and self.session.get("recipeId") == rid:
+            return self._err(409, "cooking", "Recipe is currently cooking")
+        self.recipe_images[rid] = (raw, ctype)
+        if self.waiting is not None and self.waiting.get("recipeId") == rid:
+            self.waiting["hasImage"] = True
+        return web.json_response({"ok": True, "revision": self.revision})
+
+    async def _handle_set_recipe_notes(self, request: web.Request) -> web.Response:
+        phone = self._authenticate(request)
+        if phone is None:
+            return self._err(401, "unauthorized", "Non appairé")
+        if phone.read_only:
+            return self._read_only_err()
+        rid = request.match_info["recipe_id"]
+        body = await request.json()
+        self.recorded_requests.append((request.method, request.path, body))
+        if set(body.keys()) != {"notes"} or not isinstance(body.get("notes"), str):
+            return self._err(400, "bad_request", "Body must be notes")
+        text = body["notes"].replace("\r\n", "\n").replace("\r", "\n").strip()
+        if any(
+            ch not in ("\n", "\t") and unicodedata.category(ch) == "Cc" for ch in text
+        ):
+            return self._err(400, "bad_request", "Control characters not allowed")
+        if len(text) > 2000:
+            return self._err(422, "too_long", "Notes too long")
+        if not rid.startswith("perso-"):
+            return self._err(409, "not_user", "Not an own recipe")
+        if self.session is not None and self.session.get("recipeId") == rid:
+            return self._err(409, "cooking", "Recipe is currently cooking")
+        self.recipe_notes[rid] = text
+        return web.json_response({"ok": True, "revision": self.revision})
 
     async def _handle_remove_waiting(self, request: web.Request) -> web.Response:
         phone = self._authenticate(request)

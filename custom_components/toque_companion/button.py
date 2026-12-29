@@ -68,6 +68,12 @@ FULL_BUTTONS: tuple[ToqueCompanionButtonDescription, ...] = (
         can_key="stopRecipe",
         icon="mdi:book-cancel-outline",
     ),
+    ToqueCompanionButtonDescription(
+        key="skip_preheat",
+        action="skip_preheat",
+        can_key="skipPreheat",
+        icon="mdi:fast-forward-outline",
+    ),
 )
 
 BUTTONS: tuple[ToqueCompanionButtonDescription, ...] = SAFE_BUTTONS

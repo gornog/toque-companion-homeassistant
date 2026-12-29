@@ -297,3 +297,159 @@ async def test_unsupported_service(
     client = ToqueCompanionClient(session, server.host, server.port)
     with pytest.raises(CompanionUnsupportedProtocolError):
         await client.hello()
+
+
+async def test_skip_preheat_and_if_idle_waiting(
+    server: FakeCompanionServer, session: aiohttp.ClientSession
+) -> None:
+    token, phone_id = server.add_paired_client()
+    client = ToqueCompanionClient(
+        session, server.host, server.port, token=token, phone_id=phone_id, robot_id=server.robot_id
+    )
+
+    # Refused when not preheating
+    with pytest.raises(CompanionApiError) as err:
+        await client.skip_preheat()
+    assert err.value.status == 409
+    assert err.value.code == "no_preheat"
+
+    # Succeeds while preheating
+    server.job = {
+        "kind": "STEAM",
+        "kindLabel": "Vapeur",
+        "label": "Cuisson vapeur",
+        "state": "RUNNING",
+        "counting": False,
+        "preheating": True,
+        "endReason": "",
+        "phaseIndex": 0,
+        "phaseCount": 1,
+        "elapsedMs": 0,
+        "totalMs": 900_000,
+        "remainingMs": 900_000,
+        "speed": 0,
+        "tempLevel": 5,
+        "tempC": 120,
+        "reverse": False,
+        "accessory": "BLADE",
+        "hotBlendConfirmed": False,
+        "startedAt": server.server_time_ms,
+        "waitingStop": False,
+        "pause": None,
+    }
+    server.can["skipPreheat"] = {"allowed": True, "code": "", "reason": ""}
+    res = await client.skip_preheat()
+    assert res["ok"] is True
+    assert server.job["preheating"] is False
+    assert server.job["counting"] is True
+
+    # 504 no_answer does not retry skip-preheat
+    server.action_calls.clear()
+    server.action_override["skip-preheat"] = (504, "no_answer", "Pas de confirmation")
+    with pytest.raises(CompanionApiError) as err:
+        await client.skip_preheat()
+    assert err.value.is_timeout_or_no_answer
+    assert server.action_calls == ["skip-preheat"]
+    server.action_override.clear()
+
+    # send_recipe(only_if_idle=True): 409 when busy, succeeds when idle, 404 on older robot
+    with pytest.raises(CompanionApiError) as err:
+        await client.send_recipe("perso-soup", only_if_idle=True)
+    assert err.value.status == 409
+    assert err.value.code == "waiting_conflict"
+
+    server.job = None
+    assert (await client.send_recipe("perso-soup", only_if_idle=True))["ok"] is True
+    assert server.waiting is not None and server.waiting["recipeId"] == "perso-soup"
+
+    with pytest.raises(CompanionApiError) as err:
+        await client.send_recipe("perso-other", only_if_idle=True)
+    assert err.value.status == 409
+    assert err.value.code == "waiting_conflict"
+    assert server.waiting["recipeId"] == "perso-soup"
+
+    server.waiting = None
+    server.supports_if_idle = False
+    with pytest.raises(CompanionApiError) as err:
+        await client.send_recipe("perso-soup", only_if_idle=True)
+    assert err.value.status == 404
+
+
+async def test_recipe_image_and_notes_routes(
+    server: FakeCompanionServer, session: aiohttp.ClientSession
+) -> None:
+    token, phone_id = server.add_paired_client()
+    client = ToqueCompanionClient(
+        session, server.host, server.port, token=token, phone_id=phone_id, robot_id=server.robot_id
+    )
+
+    # 404 -> None
+    assert await client.get_recipe_image("perso-missing") is None
+
+    # Local validation errors never hit the server
+    with pytest.raises(ValueError):
+        await client.set_recipe_notes("perso-a", "bad\x00note")
+    with pytest.raises(ValueError):
+        await client.set_recipe_notes("perso-a", "x" * 2001)
+    with pytest.raises(ValueError):
+        await client.set_recipe_image("perso-a", b"abc", "image/gif")
+    with pytest.raises(ValueError):
+        await client.set_recipe_image("perso-a", b"", "image/jpeg")
+    with pytest.raises(ValueError):
+        await client.set_recipe_image("perso-a", b"x" * (4 * 1024 * 1024 + 1), "image/jpeg")
+
+    # Save & clear notes on own recipe; 409 on non-user recipe
+    assert (await client.set_recipe_notes("perso-soup", " Line 1\r\nLine 2\t! "))["ok"] is True
+    assert server.recipe_notes["perso-soup"] == "Line 1\nLine 2\t!"
+    assert (await client.set_recipe_notes("perso-soup", ""))["ok"] is True
+    assert server.recipe_notes["perso-soup"] == ""
+    with pytest.raises(CompanionApiError) as err:
+        await client.set_recipe_notes("lidl-123", "Hello")
+    assert err.value.status == 409
+    assert err.value.code == "not_user"
+
+    # Upload JPEG & PNG images and fetch them back
+    jpeg_bytes = b"\xff\xd8\xff\xe0fakejpeg"
+    png_bytes = b"\x89PNG\r\n\x1a\nfakepng"
+    assert (await client.set_recipe_image("perso-soup", jpeg_bytes, "image/jpeg"))["ok"] is True
+    assert await client.get_recipe_image("perso-soup") == (jpeg_bytes, "image/jpeg")
+    assert (await client.set_recipe_image("perso-soup", png_bytes, "image/png"))["ok"] is True
+    assert await client.get_recipe_image("perso-soup") == (png_bytes, "image/png")
+
+    # Non-user recipe refused on upload
+    with pytest.raises(CompanionApiError) as err:
+        await client.set_recipe_image("lidl-123", jpeg_bytes, "image/jpeg")
+    assert err.value.status == 409
+    assert err.value.code == "not_user"
+
+    # URL-encoded recipe ID on GET
+    server.recipe_images["perso-a b"] = (jpeg_bytes, "image/jpeg")
+    assert await client.get_recipe_image("perso-a b") == (jpeg_bytes, "image/jpeg")
+
+    # Robot-side read-only allows GET image, rejects POST image/notes
+    server.phones[phone_id].read_only = True
+    assert await client.get_recipe_image("perso-soup") == (png_bytes, "image/png")
+    with pytest.raises(CompanionApiError) as err:
+        await client.set_recipe_notes("perso-soup", "nope")
+    assert err.value.is_read_only
+    with pytest.raises(CompanionApiError) as err:
+        await client.set_recipe_image("perso-soup", jpeg_bytes, "image/jpeg")
+    assert err.value.is_read_only
+    server.phones[phone_id].read_only = False
+
+    # 401 unauthorized raises CompanionAuthError and invalidates proof
+    server.phones.pop(phone_id)
+    with pytest.raises(CompanionAuthError):
+        await client.get_recipe_image("perso-soup")
+    assert not client.is_proven
+
+    # False proof never sends Authorization header on GET image
+    token2, phone_id2 = server.add_paired_client()
+    server.seen_auth_headers.clear()
+    server.corrupt_proof = True
+    client2 = ToqueCompanionClient(
+        session, server.host, server.port, token=token2, phone_id=phone_id2, robot_id=server.robot_id
+    )
+    with pytest.raises(CompanionProofError):
+        await client2.get_recipe_image("perso-soup")
+    assert server.seen_auth_headers == []

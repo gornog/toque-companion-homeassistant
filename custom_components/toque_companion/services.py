@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import re
+import unicodedata
 
 import voluptuous as vol
 
@@ -11,7 +14,12 @@ from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv, device_registry as dr
 
-from .const import DOMAIN
+from .const import (
+    DOMAIN,
+    MAX_RECIPE_IMAGE_BYTES,
+    MAX_RECIPE_NOTES_CHARS,
+    RECIPE_IMAGE_TYPES,
+)
 from .coordinator import ToqueCompanionCoordinator
 
 SERVICE_START_MANUAL_COOKING = "start_manual_cooking"
@@ -19,6 +27,8 @@ SERVICE_ADJUST_COOKING = "adjust_cooking"
 SERVICE_SEND_RECIPE = "send_recipe"
 SERVICE_REMOVE_WAITING_RECIPE = "remove_waiting_recipe"
 SERVICE_SET_APPEARANCE = "set_appearance"
+SERVICE_SET_RECIPE_NOTES = "set_recipe_notes"
+SERVICE_SET_RECIPE_IMAGE = "set_recipe_image"
 
 ATTR_DEVICE_ID = "device_id"
 ATTR_SECONDS = "seconds"
@@ -29,8 +39,12 @@ ATTR_ACCESSORY = "accessory"
 ATTR_TOTAL_SECONDS = "total_seconds"
 ATTR_ADD_SECONDS = "add_seconds"
 ATTR_RECIPE_ID = "recipe_id"
+ATTR_ONLY_IF_IDLE = "only_if_idle"
 ATTR_ACCENT = "accent"
 ATTR_THEME = "theme"
+ATTR_NOTES = "notes"
+ATTR_IMAGE_BASE64 = "image_base64"
+ATTR_CONTENT_TYPE = "content_type"
 
 _HEX_COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
 
@@ -70,6 +84,7 @@ SEND_RECIPE_SCHEMA = vol.Schema(
     {
         vol.Optional(ATTR_DEVICE_ID): cv.string,
         vol.Required(ATTR_RECIPE_ID): cv.string,
+        vol.Optional(ATTR_ONLY_IF_IDLE, default=False): cv.boolean,
     }
 )
 
@@ -84,6 +99,25 @@ SET_APPEARANCE_SCHEMA = vol.Schema(
         vol.Optional(ATTR_DEVICE_ID): cv.string,
         vol.Optional(ATTR_ACCENT): cv.string,
         vol.Optional(ATTR_THEME): vol.In(["dark", "light"]),
+    }
+)
+
+SET_RECIPE_NOTES_SCHEMA = vol.Schema(
+    {
+        vol.Optional(ATTR_DEVICE_ID): cv.string,
+        vol.Required(ATTR_RECIPE_ID): cv.string,
+        vol.Optional(ATTR_NOTES, default=""): cv.string,
+    }
+)
+
+SET_RECIPE_IMAGE_SCHEMA = vol.Schema(
+    {
+        vol.Optional(ATTR_DEVICE_ID): cv.string,
+        vol.Required(ATTR_RECIPE_ID): cv.string,
+        vol.Required(ATTR_IMAGE_BASE64): cv.string,
+        vol.Optional(ATTR_CONTENT_TYPE, default="image/jpeg"): vol.In(
+            list(RECIPE_IMAGE_TYPES)
+        ),
     }
 )
 
@@ -168,7 +202,10 @@ async def async_setup_services(hass: HomeAssistant) -> None:
         if not recipe_id:
             raise ServiceValidationError("recipe_id must not be empty")
         coordinator = _resolve_coordinator(hass, call.data.get(ATTR_DEVICE_ID))
-        await coordinator.async_send_recipe(recipe_id)
+        await coordinator.async_send_recipe(
+            recipe_id,
+            only_if_idle=bool(call.data.get(ATTR_ONLY_IF_IDLE, False)),
+        )
 
     async def _handle_remove_waiting_recipe(call: ServiceCall) -> None:
         coordinator = _resolve_coordinator(hass, call.data.get(ATTR_DEVICE_ID))
@@ -187,6 +224,49 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             raise ServiceValidationError("Specify accent and/or theme")
         coordinator = _resolve_coordinator(hass, call.data.get(ATTR_DEVICE_ID))
         await coordinator.async_set_appearance(accent=accent, theme=theme)
+
+    async def _handle_set_recipe_notes(call: ServiceCall) -> None:
+        recipe_id = str(call.data[ATTR_RECIPE_ID]).strip()
+        if not recipe_id:
+            raise ServiceValidationError("recipe_id must not be empty")
+        raw_notes = str(call.data.get(ATTR_NOTES, ""))
+        normalized = raw_notes.replace("\r\n", "\n").replace("\r", "\n").strip()
+        if any(
+            ch not in ("\n", "\t") and unicodedata.category(ch) == "Cc"
+            for ch in normalized
+        ):
+            raise ServiceValidationError(
+                "notes must be plain text without control characters"
+            )
+        if len(normalized) > MAX_RECIPE_NOTES_CHARS:
+            raise ServiceValidationError(
+                f"notes must be at most {MAX_RECIPE_NOTES_CHARS} characters"
+            )
+        coordinator = _resolve_coordinator(hass, call.data.get(ATTR_DEVICE_ID))
+        await coordinator.async_set_recipe_notes(recipe_id, normalized)
+
+    async def _handle_set_recipe_image(call: ServiceCall) -> None:
+        recipe_id = str(call.data[ATTR_RECIPE_ID]).strip()
+        if not recipe_id:
+            raise ServiceValidationError("recipe_id must not be empty")
+        raw_b64 = "".join(str(call.data[ATTR_IMAGE_BASE64]).split())
+        if not raw_b64:
+            raise ServiceValidationError("image_base64 must not be empty")
+        try:
+            image_bytes = base64.b64decode(raw_b64, validate=True)
+        except (binascii.Error, ValueError) as err:
+            raise ServiceValidationError("image_base64 is not valid base64") from err
+        if not image_bytes:
+            raise ServiceValidationError("Decoded image must not be empty")
+        if len(image_bytes) > MAX_RECIPE_IMAGE_BYTES:
+            raise ServiceValidationError(
+                f"Image exceeds {MAX_RECIPE_IMAGE_BYTES // (1024 * 1024)} MiB limit"
+            )
+        content_type = str(call.data.get(ATTR_CONTENT_TYPE, "image/jpeg")).strip().lower()
+        coordinator = _resolve_coordinator(hass, call.data.get(ATTR_DEVICE_ID))
+        await coordinator.async_set_recipe_image(
+            recipe_id, image_bytes, content_type=content_type
+        )
 
     hass.services.async_register(
         DOMAIN,
@@ -217,4 +297,16 @@ async def async_setup_services(hass: HomeAssistant) -> None:
         SERVICE_SET_APPEARANCE,
         _handle_set_appearance,
         schema=SET_APPEARANCE_SCHEMA,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_SET_RECIPE_NOTES,
+        _handle_set_recipe_notes,
+        schema=SET_RECIPE_NOTES_SCHEMA,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_SET_RECIPE_IMAGE,
+        _handle_set_recipe_image,
+        schema=SET_RECIPE_IMAGE_SCHEMA,
     )

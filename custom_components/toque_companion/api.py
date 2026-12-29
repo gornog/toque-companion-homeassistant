@@ -1,10 +1,11 @@
 """Async client for the official Toque Companion v1 local HTTP API.
 
-Protocol verified against Wuki60/MrCuisineVibeConnect tags v0.10.0 - v0.13.0:
+Protocol verified against Wuki60/MrCuisineVibeConnect tags v0.10.0 - v0.17.0:
   - core/src/main/kotlin/app/toque/core/companion/CompanionApi.kt
   - core/src/main/kotlin/app/toque/core/companion/CompanionProof.kt
   - core/src/main/kotlin/app/toque/core/companion/Pairing.kt
   - core/src/main/kotlin/app/toque/core/companion/PairingPayload.kt
+  - core/src/main/kotlin/app/toque/core/companion/RecipeNotes.kt
   - core/src/main/kotlin/app/toque/core/companion/Wire.kt
   - core/src/main/kotlin/app/toque/core/companion/client/CompanionClient.kt
 
@@ -19,6 +20,7 @@ Security model:
 from __future__ import annotations
 
 import asyncio
+import base64
 from dataclasses import dataclass
 import hashlib
 import hmac
@@ -27,7 +29,8 @@ import json
 import re
 import secrets
 from typing import Any
-from urllib.parse import parse_qsl
+import unicodedata
+from urllib.parse import parse_qsl, quote
 
 import aiohttp
 
@@ -36,6 +39,10 @@ from .const import (
     HTTP_CONNECT_TIMEOUT_S,
     HTTP_READ_TIMEOUT_S,
     LONG_POLL_WAIT_S,
+    MAX_RECIPE_IMAGE_BYTES,
+    MAX_RECIPE_NOTES_CHARS,
+    PHOTO_UPLOAD_TIMEOUT_S,
+    RECIPE_IMAGE_TYPES,
     SERVICE_NAME,
     SIMPLE_MACHINE_ACTIONS,
     SUPPORTED_PROTOCOL,
@@ -398,7 +405,7 @@ class ToqueCompanionClient:
     # ------------------------------------------------------------------ machine & robot actions
 
     async def machine_action(self, action: str) -> dict[str, Any]:
-        """Execute a no-body machine action: pause, stop, tare, resume, or clear.
+        """Execute a no-body machine action: pause, stop, tare, resume, clear, or skip-preheat.
 
         Never retries automatically: a 504 no_answer or timeout may mean the
         robot already applied the command.
@@ -431,6 +438,10 @@ class ToqueCompanionClient:
     async def clear_finished(self) -> dict[str, Any]:
         """POST /api/machine/clear."""
         return await self.machine_action("clear")
+
+    async def skip_preheat(self) -> dict[str, Any]:
+        """POST /api/machine/skip-preheat (Toque 0.14.0+)."""
+        return await self.machine_action("skip-preheat")
 
     async def stop_recipe(self) -> dict[str, Any]:
         """POST /api/session/stop."""
@@ -500,14 +511,17 @@ class ToqueCompanionClient:
             read_timeout=COMMAND_TIMEOUT_S,
         )
 
-    async def send_recipe(self, recipe_id: str) -> dict[str, Any]:
-        """POST /api/waiting — put a recipe on the robot home screen."""
+    async def send_recipe(
+        self, recipe_id: str, *, only_if_idle: bool = False
+    ) -> dict[str, Any]:
+        """POST /api/waiting (or /api/waiting/if-idle on Toque 0.14.0+)."""
         cleaned = recipe_id.strip()
         if not cleaned:
             raise ValueError("recipe_id must not be empty")
+        path = "/api/waiting/if-idle" if only_if_idle else "/api/waiting"
         return await self._request(
             "POST",
-            "/api/waiting",
+            path,
             body={"recipeId": cleaned},
             read_timeout=COMMAND_TIMEOUT_S,
         )
@@ -518,6 +532,123 @@ class ToqueCompanionClient:
             "DELETE",
             "/api/waiting",
             read_timeout=COMMAND_TIMEOUT_S,
+        )
+
+    async def get_recipe_image(self, recipe_id: str) -> tuple[bytes, str] | None:
+        """GET /api/recipes/{id}/image — fetch recipe photo bytes and content type.
+
+        Returns None on HTTP 404 or empty response.
+        """
+        cleaned = recipe_id.strip()
+        if not cleaned:
+            raise ValueError("recipe_id must not be empty")
+        await self._ensure_proven()
+        if not self._token:
+            raise CompanionAuthError(401, "unauthorized", "No bearer token")
+
+        encoded_id = quote(cleaned, safe="")
+        url = f"{self.base_url}/api/recipes/{encoded_id}/image"
+        headers = {
+            "Authorization": f"Bearer {self._token}",
+            "Accept": "image/*",
+        }
+        timeout = aiohttp.ClientTimeout(
+            total=None,
+            connect=self._connect_timeout,
+            sock_connect=self._connect_timeout,
+            sock_read=self._read_timeout,
+        )
+        try:
+            async with self._session.request(
+                "GET", url, headers=headers, allow_redirects=False, timeout=timeout
+            ) as resp:
+                status = resp.status
+                if status == 404:
+                    return None
+                if status >= 400:
+                    raw_text = await resp.text(encoding="utf-8", errors="replace")
+                    code = f"http_{status}"
+                    message = ""
+                    try:
+                        err_payload = json.loads(raw_text) if raw_text else {}
+                        if isinstance(err_payload, dict) and isinstance(
+                            err_payload.get("error"), dict
+                        ):
+                            code = str(err_payload["error"].get("code") or code)
+                            message = str(err_payload["error"].get("message") or "")
+                    except Exception:
+                        pass
+                    if status == 401:
+                        self._proven_target = None
+                        raise CompanionAuthError(status, code, message)
+                    raise CompanionApiError(status, code, message)
+                data = await resp.content.read(MAX_RECIPE_IMAGE_BYTES + 1)
+                raw_type = (resp.content_type or "").strip().lower()
+        except asyncio.CancelledError:
+            self._proven_target = None
+            raise
+        except (aiohttp.ClientError, asyncio.TimeoutError, OSError) as err:
+            self._proven_target = None
+            raise CompanionConnectionError(
+                f"{type(err).__name__}: {err}" if str(err) else type(err).__name__
+            ) from err
+
+        if not data:
+            return None
+        if len(data) > MAX_RECIPE_IMAGE_BYTES:
+            raise CompanionConnectionError("Recipe image exceeds 4 MiB limit")
+        content_type = raw_type if raw_type in RECIPE_IMAGE_TYPES else "image/jpeg"
+        return data, content_type
+
+    async def set_recipe_notes(self, recipe_id: str, notes: str) -> dict[str, Any]:
+        """POST /api/recipes/{id}/notes — replace or clear notes on an own recipe (Toque 0.16.0+)."""
+        cleaned_id = recipe_id.strip()
+        if not cleaned_id:
+            raise ValueError("recipe_id must not be empty")
+        text = notes.replace("\r\n", "\n").replace("\r", "\n").strip()
+        if any(ch not in ("\n", "\t") and unicodedata.category(ch) == "Cc" for ch in text):
+            raise ValueError("Notes must be plain text without control characters")
+        if len(text) > MAX_RECIPE_NOTES_CHARS:
+            raise ValueError(
+                f"Notes must be at most {MAX_RECIPE_NOTES_CHARS} characters"
+            )
+        encoded_id = quote(cleaned_id, safe="")
+        return await self._request(
+            "POST",
+            f"/api/recipes/{encoded_id}/notes",
+            body={"notes": text},
+            read_timeout=COMMAND_TIMEOUT_S,
+        )
+
+    async def set_recipe_image(
+        self,
+        recipe_id: str,
+        image_bytes: bytes,
+        content_type: str = "image/jpeg",
+    ) -> dict[str, Any]:
+        """POST /api/recipes/{id}/image — upload photo for an own recipe (Toque 0.16.0+)."""
+        cleaned_id = recipe_id.strip()
+        if not cleaned_id:
+            raise ValueError("recipe_id must not be empty")
+        ctype = content_type.strip().lower()
+        if ctype not in RECIPE_IMAGE_TYPES:
+            raise ValueError(
+                f"Unsupported image content type: {content_type!r} "
+                f"(expected one of {', '.join(RECIPE_IMAGE_TYPES)})"
+            )
+        if not image_bytes:
+            raise ValueError("Image data must not be empty")
+        if len(image_bytes) > MAX_RECIPE_IMAGE_BYTES:
+            raise ValueError(
+                f"Image exceeds {MAX_RECIPE_IMAGE_BYTES // (1024 * 1024)} MiB limit"
+            )
+        encoded_id = quote(cleaned_id, safe="")
+        encoded_data = base64.b64encode(image_bytes).decode("ascii")
+        return await self._request(
+            "POST",
+            f"/api/recipes/{encoded_id}/image",
+            body={"type": ctype, "data": encoded_data},
+            read_timeout=PHOTO_UPLOAD_TIMEOUT_S,
         )
 
     async def set_appearance(

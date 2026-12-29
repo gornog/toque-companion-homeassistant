@@ -1,1 +1,5 @@
-pytest-homeassistant-custom-component
+# Pin habluetooth==7.1.2 (HA 2026.10.4 constraint) to work around
+# MatthewFlamm/pytest-homeassistant-custom-component#263 where habluetooth 10.0+
+# removed habluetooth.util.recover_adapter patched by mock_bluetooth_adapters.
+pytest-homeassistant-custom-component==0.13.375
+habluetooth==7.1.2
