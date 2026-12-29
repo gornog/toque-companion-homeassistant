@@ -10,6 +10,7 @@ import pytest
 from custom_components.toque_companion.api import (
     CompanionApiError,
     CompanionAuthError,
+    CompanionConnectionError,
     CompanionProofError,
     CompanionUnsupportedProtocolError,
     ToqueCompanionClient,
@@ -453,3 +454,30 @@ async def test_recipe_image_and_notes_routes(
     with pytest.raises(CompanionProofError):
         await client2.get_recipe_image("perso-soup")
     assert server.seen_auth_headers == []
+
+
+async def test_recipe_image_streamed_chunks_and_size_limit(
+    server: FakeCompanionServer, session: aiohttp.ClientSession
+) -> None:
+    token, phone_id = server.add_paired_client()
+    client = ToqueCompanionClient(
+        session, server.host, server.port, token=token, phone_id=phone_id, robot_id=server.robot_id
+    )
+
+    chunks = [b"\xff\xd8\xff\xe0part1-", b"part2-" * 1000, b"part3-end"]
+    server.streamed_recipe_images["perso-streamed"] = (chunks, "image/jpeg")
+    assert await client.get_recipe_image("perso-streamed") == (
+        b"".join(chunks),
+        "image/jpeg",
+    )
+
+    # Streamed oversized response (5 MiB across 5 chunks, no Content-Length) must fail
+    one_mib = b"x" * (1024 * 1024)
+    server.streamed_recipe_images["perso-too-big"] = ([one_mib] * 5, "image/jpeg")
+    with pytest.raises(CompanionConnectionError, match="exceeds 4 MiB limit"):
+        await client.get_recipe_image("perso-too-big")
+
+    # Known Content-Length over 4 MiB must also fail immediately
+    server.recipe_images["perso-cl-too-big"] = (b"x" * (4 * 1024 * 1024 + 1), "image/jpeg")
+    with pytest.raises(CompanionConnectionError, match="exceeds 4 MiB limit"):
+        await client.get_recipe_image("perso-cl-too-big")

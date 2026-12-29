@@ -71,6 +71,7 @@ class FakeCompanionServer:
         self.server_time_ms: int = 1795340084000
         self.journal_entries: list[dict[str, Any]] = []
         self.recipe_images: dict[str, tuple[bytes, str]] = {}
+        self.streamed_recipe_images: dict[str, tuple[list[bytes], str]] = {}
         self.recipe_notes: dict[str, str] = {}
         self._rev_event = asyncio.Event()
         self._waiters: dict[str, asyncio.Event] = {}
@@ -618,12 +619,28 @@ class FakeCompanionServer:
             return self._err(404, "not_found", "Not found")
         return await self._handle_send_waiting(request, only_if_idle=True)
 
-    async def _handle_get_recipe_image(self, request: web.Request) -> web.Response:
+    async def _handle_get_recipe_image(self, request: web.Request) -> web.StreamResponse:
         phone = self._authenticate(request)
         if phone is None:
             return self._err(401, "unauthorized", "Non appairé")
         rid = request.match_info["recipe_id"]
         self.image_get_calls.append(rid)
+        streamed = self.streamed_recipe_images.get(rid)
+        if streamed is not None:
+            chunks, content_type = streamed
+            resp = web.StreamResponse(
+                status=200,
+                headers={
+                    "Content-Type": content_type,
+                    "Cache-Control": "private, max-age=3600",
+                },
+            )
+            await resp.prepare(request)
+            for chunk in chunks:
+                await resp.write(chunk)
+                await asyncio.sleep(0.01)
+            await resp.write_eof()
+            return resp
         img = self.recipe_images.get(rid)
         if img is None:
             return self._err(404, "not_found", "No image")

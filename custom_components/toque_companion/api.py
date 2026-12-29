@@ -582,7 +582,19 @@ class ToqueCompanionClient:
                         self._proven_target = None
                         raise CompanionAuthError(status, code, message)
                     raise CompanionApiError(status, code, message)
-                data = await resp.content.read(MAX_RECIPE_IMAGE_BYTES + 1)
+                if (
+                    resp.content_length is not None
+                    and resp.content_length > MAX_RECIPE_IMAGE_BYTES
+                ):
+                    raise CompanionConnectionError("Recipe image exceeds 4 MiB limit")
+                chunks = bytearray()
+                async for chunk in resp.content.iter_chunked(65536):
+                    chunks.extend(chunk)
+                    if len(chunks) > MAX_RECIPE_IMAGE_BYTES:
+                        raise CompanionConnectionError(
+                            "Recipe image exceeds 4 MiB limit"
+                        )
+                data = bytes(chunks)
                 raw_type = (resp.content_type or "").strip().lower()
         except asyncio.CancelledError:
             self._proven_target = None
@@ -595,8 +607,6 @@ class ToqueCompanionClient:
 
         if not data:
             return None
-        if len(data) > MAX_RECIPE_IMAGE_BYTES:
-            raise CompanionConnectionError("Recipe image exceeds 4 MiB limit")
         content_type = raw_type if raw_type in RECIPE_IMAGE_TYPES else "image/jpeg"
         return data, content_type
 
