@@ -8,7 +8,7 @@ Use this guide when a Home Assistant user asks you to add the **Monsieur Cuisine
 2. Confirm **`custom:button-card`** (from HACS) is registered in the user's Home Assistant Lovelace resources. If it is missing, ask the user to install `button-card` from HACS before proceeding.
 3. Discover the user's exact entity prefix by listing entities matching `monsieur_cuisine` or `toque` in Home Assistant:
    - Common patterns: `monsieur_cuisine_connect_` (no area prefix) or `<area>_monsieur_cuisine_connect_` (e.g., `my_area_monsieur_cuisine_connect_`).
-   - Verify all **26 enabled entities** exist under that prefix (`15` sensors, `7` binary sensors, `3` buttons, `1` event; `turbo` is disabled by default and not required).
+   - Verify all **30 core enabled entities** exist under that prefix (`15` sensors, `10` binary sensors including `preheating`, `standby`, and `read_only_on_robot`, `1` `image.<prefix>recipe_photo`, `3` core buttons, `1` event; `turbo` and `blade_speed` are disabled by default and not required). In **Full controls** mode, 4 optional contextual buttons (`resume`, `dismiss_ended_job`, `skip_preheat`, `stop_guided_recipe`) appear automatically when available.
 
 ## 2. Back Up Before Modifying Live Files
 
@@ -33,9 +33,9 @@ python tools/generate_card.py --prefix <detected_prefix> --lang en --out generat
 python tools/validate_card.py generated-toque-card.yaml
 ```
 
-- Confirm `validate_card.py` exits with code `0` and verifies all 26 entities and SVG XML outputs before deploying.
+- Confirm `validate_card.py` exits with code `0` and verifies all 30 core entities, 4 optional Full-mode buttons, and SVG XML outputs before deploying.
 - Note: Home Assistant's `time_remaining` entity may report `unit_of_measurement: min` or `s`; the generated JS template handles both automatically and falls back to `estimated_end` when running.
-- Note: On the Monsieur Cuisine Connect, `temperature` is `unknown` below `37 °C`. The card intentionally displays `<37°` when `base_link` is `ready` rather than fabricating `0 °C`.
+- Note: On the Monsieur Cuisine Connect, `temperature` is `unknown` below `37 °C`. The card intentionally displays `<37°` when `base_link` is `ready` rather than fabricating `0 °C`, and `—` when `standby` is `on`.
 
 ## 5. Recommended Dashboard Placement
 
