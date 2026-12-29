@@ -1,4 +1,4 @@
-"""Offline validator for standalone Toque Companion dashboard cards and SVG assets."""
+"""Offline validator for standalone Toque Companion v0.4.0 dashboard cards and SVG assets."""
 from pathlib import Path
 import argparse
 import json
@@ -32,10 +32,21 @@ EXPECTED_SUFFIXES = [
     'binary_sensor.{p}lid_open',
     'binary_sensor.{p}motor',
     'binary_sensor.{p}scale_stable',
+    'binary_sensor.{p}preheating',
+    'binary_sensor.{p}standby',
+    'binary_sensor.{p}read_only_on_robot',
+    'image.{p}recipe_photo',
     'button.{p}pause',
     'button.{p}stop',
     'button.{p}tare_scale',
     'event.{p}cooking',
+]
+
+OPTIONAL_FULL_BUTTONS = [
+    'button.{p}resume',
+    'button.{p}dismiss_ended_job',
+    'button.{p}skip_preheat',
+    'button.{p}stop_guided_recipe',
 ]
 
 
@@ -49,6 +60,13 @@ def walk(node):
             yield from walk(v)
 
 
+def _extract_style_prop(card_styles: list, prop: str) -> str:
+    for item in card_styles:
+        if isinstance(item, dict) and prop in item:
+            return str(item[prop])
+    raise AssertionError(f'Missing styles.card property {prop!r}')
+
+
 def validate_card(card_path: Path) -> dict:
     card = yaml.safe_load(card_path.read_text(encoding='utf8'))
     assert card.get('type') == 'picture-elements', f'{card_path}: expected picture-elements'
@@ -60,6 +78,7 @@ def validate_card(card_path: Path) -> dict:
     prefix = m.group(2)
 
     expected = {tmpl.format(p=prefix) for tmpl in EXPECTED_SUFFIXES}
+    optional_btns = {tmpl.format(p=prefix) for tmpl in OPTIONAL_FULL_BUTTONS}
     found = set()
     for node in walk(card):
         for k in ('entity', 'entity_id'):
@@ -69,19 +88,41 @@ def validate_card(card_path: Path) -> dict:
         for t in node.get('triggers_update', []) or []:
             if isinstance(t, str):
                 found.add(t)
-    missing = expected - found
+    missing = (expected | optional_btns) - found
     assert not missing, f'{card_path}: missing entities {sorted(missing)}'
 
-    btns = [e for e in card['elements'] if e.get('entity') in {f'button.{prefix}pause', f'button.{prefix}stop', f'button.{prefix}tare_scale'}]
-    assert len(btns) == 3
-    for b in btns:
+    core_btn_ids = {f'button.{prefix}pause', f'button.{prefix}stop', f'button.{prefix}tare_scale'}
+    core_btns = [e for e in card['elements'] if e.get('type') == 'custom:button-card' and e.get('entity') in core_btn_ids]
+    assert len(core_btns) == 3, f'{card_path}: expected 3 core buttons, found {len(core_btns)}'
+    for b in core_btns:
         assert b['tap_action']['action'] == 'perform-action'
         assert b['tap_action']['perform_action'] == 'button.press'
 
+    cond_btns = [e for e in card['elements'] if e.get('type') == 'custom:button-card' and e.get('entity') in optional_btns]
+    assert len(cond_btns) == 4, f'{card_path}: expected 4 conditional Full-mode buttons, found {len(cond_btns)}'
+    for b in cond_btns:
+        assert b['tap_action']['action'] == 'perform-action'
+        assert b['tap_action']['perform_action'] == 'button.press'
+        assert b.get('style', {}).get('pointer-events') == 'none', (
+            f"{card_path}: conditional button {b['entity']} must set style.pointer-events='none'"
+        )
+
+    is_fr = 'fr' in card_path.stem.lower()
     payload = {
         'prefix': prefix,
+        'is_fr': is_fr,
         'screen': screen['custom_fields']['screen'][3:-3],
-        'buttons': [{'entity': b['entity'], 'label': b['name'], 'svg': b['custom_fields']['btn'][3:-3]} for b in btns],
+        'core_buttons': [{'entity': b['entity'], 'label': b['name'], 'svg': b['custom_fields']['btn'][3:-3]} for b in core_btns],
+        'cond_buttons': [
+            {
+                'entity': b['entity'],
+                'label': b['name'],
+                'svg': b['custom_fields']['btn'][3:-3],
+                'display_js': _extract_style_prop(b['styles']['card'], 'display')[3:-3],
+                'pe_js': _extract_style_prop(b['styles']['card'], 'pointer-events')[3:-3],
+            }
+            for b in cond_btns
+        ],
     }
     js = r"""
 const fs = require('fs');
@@ -94,16 +135,16 @@ function baseStates(overrides = {}) {
     ['sensor.' + P + 'temperature']: { state: 'unknown' },
     ['sensor.' + P + 'target_temperature']: { state: '0' },
     ['sensor.' + P + 'weight']: { state: '0' },
-    ['sensor.' + P + 'speed_level']: { state: '0' },
+    ['sensor.' + P + 'speed_level']: { state: '0', attributes: { measured_speed_level: 0, rpm: 0 } },
     ['sensor.' + P + 'time_remaining']: { state: 'unknown', attributes: { unit_of_measurement: 'min' } },
     ['sensor.' + P + 'estimated_end']: { state: 'unknown' },
     ['sensor.' + P + 'program']: { state: 'unknown', attributes: {} },
     ['sensor.' + P + 'current_recipe']: { state: 'unknown', attributes: {} },
     ['sensor.' + P + 'step']: { state: 'unknown' },
     ['sensor.' + P + 'current_step']: { state: 'unknown', attributes: {} },
-    ['sensor.' + P + 'waiting_recipe']: { state: 'unknown' },
+    ['sensor.' + P + 'waiting_recipe']: { state: 'unknown', attributes: {} },
     ['sensor.' + P + 'last_activity']: { state: 'unknown', attributes: {} },
-    ['sensor.' + P + 'base_link']: { state: 'ready' },
+    ['sensor.' + P + 'base_link']: { state: 'ready', attributes: { mode: 'HARDWARE', standby: false } },
     ['sensor.' + P + 'fault_message']: { state: 'unknown', attributes: {} },
     ['binary_sensor.' + P + 'bowl_present']: { state: 'on' },
     ['binary_sensor.' + P + 'fault']: { state: 'off', attributes: {} },
@@ -112,68 +153,190 @@ function baseStates(overrides = {}) {
     ['binary_sensor.' + P + 'lid_open']: { state: 'off' },
     ['binary_sensor.' + P + 'motor']: { state: 'off' },
     ['binary_sensor.' + P + 'scale_stable']: { state: 'on' },
+    ['binary_sensor.' + P + 'preheating']: { state: 'off' },
+    ['binary_sensor.' + P + 'standby']: { state: 'off' },
+    ['binary_sensor.' + P + 'read_only_on_robot']: { state: 'off' },
+    ['image.' + P + 'recipe_photo']: { state: 'unknown', attributes: {} },
     ['button.' + P + 'pause']: { state: 'unavailable' },
     ['button.' + P + 'stop']: { state: 'unavailable' },
     ['button.' + P + 'tare_scale']: { state: 'unknown' },
+    ['button.' + P + 'resume']: { state: 'unavailable' },
+    ['button.' + P + 'dismiss_ended_job']: { state: 'unavailable' },
+    ['button.' + P + 'skip_preheat']: { state: 'unavailable' },
+    ['button.' + P + 'stop_guided_recipe']: { state: 'unavailable' },
     ['event.' + P + 'cooking']: { state: 'unknown', attributes: {} },
   };
   return Object.assign(d, overrides);
 }
+const lockWord = t.is_fr ? 'Lecture seule' : 'Read-only';
 const cases = [
-  baseStates(),
-  baseStates({
-    ['sensor.' + P + 'status']: { state: 'running' },
-    ['sensor.' + P + 'temperature']: { state: '95' },
-    ['sensor.' + P + 'target_temperature']: { state: '100' },
-    ['sensor.' + P + 'weight']: { state: '425' },
-    ['sensor.' + P + 'speed_level']: { state: '4' },
-    ['sensor.' + P + 'time_remaining']: { state: '12', attributes: { unit_of_measurement: 'min' } },
-    ['sensor.' + P + 'estimated_end']: { state: new Date(Date.now() + 720000).toISOString() },
-    ['sensor.' + P + 'program']: { state: 'Manual cook', attributes: { kind_label: 'Manual', reverse: true, accessory: 'whisk', phase: 1, phase_count: 2 } },
-    ['binary_sensor.' + P + 'heater']: { state: 'on' },
-    ['binary_sensor.' + P + 'hot_contents']: { state: 'on' },
-    ['binary_sensor.' + P + 'motor']: { state: 'on' },
-    ['binary_sensor.' + P + 'scale_stable']: { state: 'off' },
-  }),
-  baseStates({
-    ['sensor.' + P + 'status']: { state: 'running' },
-    ['sensor.' + P + 'time_remaining']: { state: '45', attributes: { unit_of_measurement: 's' } },
-  }),
-  baseStates({
-    ['sensor.' + P + 'status']: { state: 'paused' },
-    ['binary_sensor.' + P + 'lid_open']: { state: 'on' },
-  }),
-  baseStates({
-    ['sensor.' + P + 'status']: { state: 'running' },
-    ['sensor.' + P + 'current_recipe']: { state: "Soup & Stew's <test>" },
-    ['sensor.' + P + 'step']: { state: '3/12' },
-    ['sensor.' + P + 'current_step']: { state: "Add water < 500 ml & blend" },
-  }),
-  baseStates({ ['sensor.' + P + 'waiting_recipe']: { state: 'Courgette velouté' } }),
-  baseStates({ ['sensor.' + P + 'last_activity']: { state: 'Kneading', attributes: { outcome: 'Done', summary: 'Dough 2m30' } } }),
-  baseStates({ ['sensor.' + P + 'status']: { state: 'fault' }, ['binary_sensor.' + P + 'fault']: { state: 'on', attributes: { code: 'E12' } }, ['sensor.' + P + 'fault_message']: { state: 'Overheat <E12>' } }),
+  // 1. Idle
+  { name: 'idle', states: baseStates(), check: s => { if (s.includes(lockWord)) throw Error('Unexpected lock label in idle'); } },
+  // 2. Running manual job with RPM & measured speed
+  {
+    name: 'running_rpm',
+    states: baseStates({
+      ['sensor.' + P + 'status']: { state: 'running' },
+      ['sensor.' + P + 'temperature']: { state: '95' },
+      ['sensor.' + P + 'target_temperature']: { state: '100' },
+      ['sensor.' + P + 'weight']: { state: '425' },
+      ['sensor.' + P + 'speed_level']: { state: '4', attributes: { measured_speed_level: 4, rpm: 620 } },
+      ['sensor.' + P + 'time_remaining']: { state: '12', attributes: { unit_of_measurement: 'min' } },
+      ['sensor.' + P + 'estimated_end']: { state: new Date(Date.now() + 720000).toISOString() },
+      ['sensor.' + P + 'program']: { state: 'Manual cook', attributes: { kind_label: 'Manual', reverse: true, accessory: 'whisk', phase: 1, phase_count: 2 } },
+      ['binary_sensor.' + P + 'heater']: { state: 'on' },
+      ['binary_sensor.' + P + 'hot_contents']: { state: 'on' },
+      ['binary_sensor.' + P + 'motor']: { state: 'on' },
+      ['binary_sensor.' + P + 'scale_stable']: { state: 'off' },
+    }),
+    check: s => { if (!s.includes('620 rpm')) throw Error('Missing RPM readout'); },
+  },
+  // 3. Short seconds remaining
+  {
+    name: 'short_seconds',
+    states: baseStates({
+      ['sensor.' + P + 'status']: { state: 'running' },
+      ['sensor.' + P + 'time_remaining']: { state: '45', attributes: { unit_of_measurement: 's' } },
+    }),
+  },
+  // 4. Paused with lid open
+  {
+    name: 'paused_lid_open',
+    states: baseStates({
+      ['sensor.' + P + 'status']: { state: 'paused' },
+      ['binary_sensor.' + P + 'lid_open']: { state: 'on' },
+    }),
+  },
+  // 5. Guided recipe with photo, weighing target, and XML-special chars
+  {
+    name: 'guided_recipe_photo',
+    states: baseStates({
+      ['sensor.' + P + 'status']: { state: 'running' },
+      ['sensor.' + P + 'current_recipe']: { state: "Soup & Stew's <test>", attributes: { servings: 4, waiting_for: 'weigh' } },
+      ['sensor.' + P + 'step']: { state: '3/12' },
+      ['sensor.' + P + 'current_step']: { state: 'Add water < 500 ml & blend', attributes: { text: 'Add water < 500 ml & blend smoothly until creamy', weigh_grams: 450, weighed_grams: 320 } },
+      ['image.' + P + 'recipe_photo']: { state: '2026-12-29T12:00:00+00:00', attributes: { entity_picture: '/api/image_proxy/image.mc?token=abc&v=1', source: 'session' } },
+    }),
+    check: s => {
+      if (!s.includes('3/12')) throw Error('Missing step badge 3/12');
+      if (!s.includes('320 / 450 g')) throw Error('Missing weighing chip');
+      if (!s.includes('token=abc&amp;v=1')) throw Error('Image URL not escaped properly');
+    },
+  },
+  // 6. Guided recipe + read_only_on_robot: on (MUST keep step 3/12 AND show Read-only pill)
+  {
+    name: 'guided_recipe_read_only',
+    states: baseStates({
+      ['sensor.' + P + 'status']: { state: 'running' },
+      ['sensor.' + P + 'current_recipe']: { state: 'Velouté de potimarron', attributes: { servings: 4 } },
+      ['sensor.' + P + 'step']: { state: '3/12' },
+      ['sensor.' + P + 'current_step']: { state: 'Blend smoothly at speed 3', attributes: { text: 'Blend smoothly at speed 3 for 1 minute' } },
+      ['binary_sensor.' + P + 'read_only_on_robot']: { state: 'on' },
+      ['button.' + P + 'stop_guided_recipe']: { state: 'unknown' },
+      ['image.' + P + 'recipe_photo']: { state: '2026-12-29T12:00:00+00:00', attributes: { entity_picture: '/api/image_proxy/image.mc', source: 'session' } },
+    }),
+    check: s => {
+      if (!s.includes('3/12')) throw Error('Read-only lock hid step badge 3/12!');
+      if (!s.includes(lockWord)) throw Error('Missing read-only pill: ' + lockWord);
+    },
+  },
+  // 7. Steaming preheat
+  {
+    name: 'preheating',
+    states: baseStates({
+      ['sensor.' + P + 'status']: { state: 'running' },
+      ['sensor.' + P + 'temperature']: { state: '64' },
+      ['sensor.' + P + 'target_temperature']: { state: '120' },
+      ['sensor.' + P + 'time_remaining']: { state: '15', attributes: { unit_of_measurement: 'min' } },
+      ['binary_sensor.' + P + 'preheating']: { state: 'on' },
+      ['binary_sensor.' + P + 'heater']: { state: 'on' },
+      ['button.' + P + 'skip_preheat']: { state: 'unknown' },
+    }),
+    check: s => { if (!s.includes('95°C')) throw Error('Missing preheat badge'); },
+  },
+  // 8. Waiting recipe with photo + metadata attrs
+  {
+    name: 'waiting_recipe',
+    states: baseStates({
+      ['sensor.' + P + 'waiting_recipe']: { state: 'Courgette velouté', attributes: { servings: 4, step_count: 6, total_minutes: 35, has_image: true } },
+      ['image.' + P + 'recipe_photo']: { state: '2026-12-29T12:00:00+00:00', attributes: { entity_picture: '/api/image_proxy/wait.jpg', source: 'waiting' } },
+    }),
+    check: s => {
+      if (!s.includes('35 min')) throw Error('Missing waiting recipe minutes chip');
+    },
+  },
+  // 9. Deep sleep standby
+  {
+    name: 'standby',
+    states: baseStates({
+      ['binary_sensor.' + P + 'standby']: { state: 'on' },
+      ['sensor.' + P + 'weight']: { state: 'unknown' },
+      ['sensor.' + P + 'base_link']: { state: 'ready', attributes: { mode: 'HARDWARE', standby: true } },
+    }),
+    check: s => { if (!s.includes('— rpm')) throw Error('Missing standby rpm placeholder'); },
+  },
+  // 10. Fault banner while guided recipe is active
+  {
+    name: 'fault_with_recipe',
+    states: baseStates({
+      ['sensor.' + P + 'status']: { state: 'fault' },
+      ['binary_sensor.' + P + 'fault']: { state: 'on', attributes: { code: 'E12' } },
+      ['sensor.' + P + 'fault_message']: { state: 'Overheat <E12>' },
+      ['sensor.' + P + 'current_recipe']: { state: 'Soup', attributes: {} },
+      ['sensor.' + P + 'step']: { state: '2/5' },
+    }),
+  },
 ];
 const svgs = [];
 for (const c of cases) {
-  const s = screenFn(c);
-  if (/NaN|undefined/.test(s)) throw Error('Leaked NaN/undefined in screen SVG');
+  const s = screenFn(c.states);
+  if (/NaN|undefined/.test(s)) throw Error('Leaked NaN/undefined in case ' + c.name);
+  if (c.check) c.check(s);
   svgs.push(s);
 }
-for (const b of t.buttons) {
+for (const b of t.core_buttons) {
   const fn = new Function('entity', b.svg);
   for (const st of ['unavailable', 'unknown', '2026-11-25T13:43:48Z']) {
     const s = fn({ state: st });
-    if (/NaN|undefined/.test(s) || !s.includes('>' + b.label + '</text>')) throw Error('Invalid button SVG');
+    if (/NaN|undefined/.test(s) || !s.includes('>' + b.label + '</text>')) throw Error('Invalid core button SVG: ' + b.entity);
     svgs.push(s);
   }
 }
-console.log(JSON.stringify({ cases: cases.length + t.buttons.length * 3, svgs }));
+for (const b of t.cond_buttons) {
+  const svgFn = new Function('entity', 'states', b.svg);
+  const dispFn = new Function('entity', 'states', b.display_js);
+  const peFn = new Function('entity', 'states', b.pe_js);
+  const s = svgFn({ state: 'unknown' }, baseStates());
+  if (/NaN|undefined/.test(s) || !s.includes('>' + b.label + '</text>')) throw Error('Invalid conditional button SVG: ' + b.entity);
+  svgs.push(s);
+  // Visible when available and not read-only
+  const okStates = baseStates({ [b.entity]: { state: 'unknown' } });
+  if (dispFn({ state: 'unknown' }, okStates) !== 'block' || peFn({ state: 'unknown' }, okStates) !== 'auto') {
+    throw Error('Conditional button should be visible when available: ' + b.entity);
+  }
+  // Hidden when unavailable
+  if (dispFn({ state: 'unavailable' }, baseStates()) !== 'none' || peFn({ state: 'unavailable' }, baseStates()) !== 'none') {
+    throw Error('Conditional button should be hidden when unavailable: ' + b.entity);
+  }
+  // Hidden when read_only_on_robot is on
+  const roStates = baseStates({ [b.entity]: { state: 'unknown' }, ['binary_sensor.' + P + 'read_only_on_robot']: { state: 'on' } });
+  if (dispFn({ state: 'unknown' }, roStates) !== 'none' || peFn({ state: 'unknown' }, roStates) !== 'none') {
+    throw Error('Conditional button must be hidden when read_only_on_robot is on: ' + b.entity);
+  }
+}
+console.log(JSON.stringify({ cases: cases.length + t.core_buttons.length * 3 + t.cond_buttons.length, svgs }));
 """
     res = subprocess.run(['node', '-e', js], input=json.dumps(payload), text=True, capture_output=True, check=True)
     parsed = json.loads(res.stdout)
     for svg in parsed['svgs']:
         ET.fromstring(svg)
-    return {'card': card_path.name, 'prefix': prefix, 'entities': len(expected), 'cases_and_xml_passed': parsed['cases']}
+    return {
+        'card': card_path.name,
+        'prefix': prefix,
+        'core_entities': len(expected),
+        'optional_full_buttons': len(optional_btns),
+        'cases_and_xml_passed': parsed['cases'],
+    }
 
 
 def main() -> None:
