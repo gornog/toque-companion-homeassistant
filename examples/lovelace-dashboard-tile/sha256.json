@@ -1,13 +1,15 @@
 {
-  "AGENTS.md": "40c92338270bacb3be7720fde33682b7b3c2a6d34d9d2f8b867d9ecec922e68b",
+  "AGENTS.md": "a1c7b3c39ef569a1ae6b14a40dcd9f03a66aed2eae276030264377da98a9805f",
+  "README.md": "514b8806856538cb0b212da07486ad9ab8d8f7d4f627d23b0e3fb52f8cfab4f7",
   "preview/live-preview.png": "e5eabf62e179d368db0f2fdbf67fe63ee38ec18280f739b89ed332739c6eafe8",
   "preview/toque-screen-idle.svg": "ba7ddcab576560db60bb09177a34af715802e83ffc71425d0136ba6875908cc6",
   "preview/toque-screen-running.svg": "6123365e0ba4b5cbc2168f2b6e1c9cae2253e2361f999ddb6738703d88429f07",
-  "README.md": "03015a9a974062941886d53588b3279948f7e91699f3f6d6e8e2360e8cb45b2e",
-  "tools/generate_card.py": "d055f4a5513aba7a65b20de063f398e1d6c687439ffa671e441c3141dcca26b0",
-  "tools/validate_card.py": "7f6cbb1a6f0df4663fcc17960c1af360126f3b72003cae7f511b1e12b061732a",
-  "toque-card-fr.yaml": "7fbf5998938cbdce4e0b466d33a57f9f8de69f7110d585098ef937eff36af649",
-  "toque-card.yaml": "a4ac0db949389e177f027c1d6822ad45e193f8cb23afebe368f73544ab64e8a0",
+  "tools/generate_card.py": "007950a9be9e184d7bfa98ce96da7697547a0ff116e6ef626d8429a41558d48c",
+  "tools/validate_card.py": "a12aac529a11ad736419e9ae46ecf4435db069ed7cab9af27eb0f7bfcf08e98c",
+  "toque-card-fr.yaml": "460cb0f9c59a26c1f9728f52b1c46ce1d16745d4c461f8a65a6e0eb22e962610",
+  "toque-card-layout-b-fr.yaml": "b54cc64dc6f7861d8146001edceede96d7fcc64d25c00f5727667e7cdabe0640",
+  "toque-card-layout-b.yaml": "689fc1e5e1610f2b6862d573419087bbe88078666d82fcbc8eed9730223abbd9",
+  "toque-card.yaml": "cd61adffa5a6a1e0ebfbd568d5b9cb39b6b7c3af4c2842baea3ca6296846e0c7",
   "www/toque/monsieur-cuisine-connect-frame.svg": "27f236afbfbf8098d6197681ebc8808156583dddb5a740eebd7ff11acb4e8533",
   "www/toque/touch-target.svg": "3c33179c7242a621adfbda0106121af68baa6589374934ed612f1a2cbb775fec"
 }

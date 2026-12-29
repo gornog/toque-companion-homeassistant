@@ -26,14 +26,15 @@ Home Assistant serves `/config/www/toque/...` at `/local/toque/...`. If the user
 
 ## 4. Generate & Validate the Card YAML
 
-Run the included generator for the user's exact entity prefix and preferred language (`en` or `fr`):
+Run the included generator for the user's exact entity prefix, preferred layout (`A` in-screen preview or `B` frame + conditional 4:3 Hero Drawer), and language (`en` or `fr`). Users can also preview and customize both layouts at **[gornog.github.io/toque-companion-homeassistant](https://gornog.github.io/toque-companion-homeassistant/)**:
 
 ```bash
-python tools/generate_card.py --prefix <detected_prefix> --lang en --out generated-toque-card.yaml
-python tools/validate_card.py generated-toque-card.yaml
+python tools/generate_card.py --layout A --prefix <detected_prefix> --lang en --out generated-toque-card.yaml
+python tools/generate_card.py --layout B --prefix <detected_prefix> --lang en --out generated-toque-card-layout-b.yaml
+python tools/validate_card.py generated-toque-card.yaml generated-toque-card-layout-b.yaml
 ```
 
-- Confirm `validate_card.py` exits with code `0` and verifies all 30 core entities, 4 optional Full-mode buttons, and SVG XML outputs before deploying.
+- Confirm `validate_card.py` exits with code `0` and verifies all 30 core entities, 4 optional Full-mode buttons, Hero Drawer templates (Layout B), and SVG XML outputs before deploying.
 - Note: Home Assistant's `time_remaining` entity may report `unit_of_measurement: min` or `s`; the generated JS template handles both automatically and falls back to `estimated_end` when running.
 - Note: On the Monsieur Cuisine Connect, `temperature` is `unknown` below `37 °C`. The card intentionally displays `<37°` when `base_link` is `ready` rather than fabricating `0 °C`, and `—` when `standby` is `on`.
 

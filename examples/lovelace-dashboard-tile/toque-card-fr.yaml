@@ -102,20 +102,25 @@ elements:
       , \"wait_sub\": \"Sélectionnée sur l’écran du robot\", \"last_prefix\": \"Dernière activité : \", \"last_badge\": \"\
       Historique\", \"last_sub\": \"Session précédente terminée\", \"fault_default\": \"Défaut détecté\", \"phase_prefix\"\
       : \"Phase \", \"btn_pause\": \"Pause\", \"btn_stop\": \"Stop\", \"btn_tare\": \"Tare\", \"btn_resume\": \"Repr.\", \"\
-      btn_clear\": \"OK\", \"btn_skip\": \"Passer préch.\", \"btn_stop_recipe\": \"Arrêter\"};\nconst s = k => states['sensor.'\
-      \ + P + k];\nconst b = k => states['binary_sensor.' + P + k];\nconst e = k => states['event.' + P + k];\nconst img =\
-      \ k => states['image.' + P + k];\nconst validStr = v => typeof v === 'string' && v.trim() !== '' && !['unknown', 'unavailable',\
-      \ 'none', 'null'].includes(v.trim().toLowerCase());\nconst num = obj => {\n  const raw = obj?.state;\n  const n = Number(raw);\n\
-      \  return typeof raw === 'string' && raw.trim() !== '' && Number.isFinite(n) ? n : null;\n};\nconst esc = v => String(v\
-      \ ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;').replace(/'/g, '&#39;');\n\
-      const trunc = (v, n) => { const t = String(v ?? '').trim(); return t.length > n ? t.slice(0, n - 1) + '…' : t; };\n\
-      const wrapLines = (text, maxChars, maxLines) => {\n  const words = String(text ?? '').trim().split(/\\s+/).filter(Boolean);\n\
-      \  if (!words.length) return [];\n  const lines = [];\n  let cur = '';\n  let i = 0;\n  while (i < words.length && lines.length\
-      \ < maxLines) {\n    const w = words[i];\n    const next = cur ? cur + ' ' + w : w;\n    if (next.length <= maxChars)\
-      \ {\n      cur = next;\n      i++;\n    } else if (!cur) {\n      lines.push(trunc(w, maxChars));\n      i++;\n    }\
-      \ else {\n      lines.push(cur);\n      cur = '';\n    }\n  }\n  if (cur && lines.length < maxLines) {\n    lines.push(cur);\n\
-      \  }\n  if (i < words.length && lines.length === maxLines) {\n    lines[maxLines - 1] = trunc(lines[maxLines - 1] +\
-      \ ' ' + words.slice(i).join(' '), maxChars);\n  }\n  return lines;\n};\n\nconst statusRaw = (s('status')?.state || 'unknown').toLowerCase();\n\
+      btn_clear\": \"OK\", \"btn_skip\": \"Passer préch.\", \"btn_stop_recipe\": \"Arrêter\", \"drawer_title_active\": \"\
+      Recette guidée en cours\", \"drawer_title_wait\": \"En attente sur l’écran du robot\", \"drawer_title_preheat\": \"\
+      Préchauffage vapeur en cours\", \"preheat_banner\": \"Préchauffage vapeur en cours — le décompte démarre à ébullition\
+      \ (95 °C, 10 min max).\", \"weigh_lbl\": \"Pesée cible\", \"photo_ready\": \"Photo dispo\", \"lock_note\": \"Commandes\
+      \ verrouillées sur le robot\", \"btn_remove_wait\": \"Retirer l’attente\", \"btn_stop_recipe_long\": \"Arrêter la recette\"\
+      , \"btn_skip_long\": \"Passer le préchauffage\"};\nconst s = k => states['sensor.' + P + k];\nconst b = k => states['binary_sensor.'\
+      \ + P + k];\nconst e = k => states['event.' + P + k];\nconst img = k => states['image.' + P + k];\nconst validStr =\
+      \ v => typeof v === 'string' && v.trim() !== '' && !['unknown', 'unavailable', 'none', 'null'].includes(v.trim().toLowerCase());\n\
+      const num = obj => {\n  const raw = obj?.state;\n  const n = Number(raw);\n  return typeof raw === 'string' && raw.trim()\
+      \ !== '' && Number.isFinite(n) ? n : null;\n};\nconst esc = v => String(v ?? '').replace(/&/g, '&amp;').replace(/</g,\
+      \ '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;').replace(/'/g, '&#39;');\nconst trunc = (v, n) => { const t\
+      \ = String(v ?? '').trim(); return t.length > n ? t.slice(0, n - 1) + '…' : t; };\nconst wrapLines = (text, maxChars,\
+      \ maxLines) => {\n  const words = String(text ?? '').trim().split(/\\s+/).filter(Boolean);\n  if (!words.length) return\
+      \ [];\n  const lines = [];\n  let cur = '';\n  let i = 0;\n  while (i < words.length && lines.length < maxLines) {\n\
+      \    const w = words[i];\n    const next = cur ? cur + ' ' + w : w;\n    if (next.length <= maxChars) {\n      cur =\
+      \ next;\n      i++;\n    } else if (!cur) {\n      lines.push(trunc(w, maxChars));\n      i++;\n    } else {\n     \
+      \ lines.push(cur);\n      cur = '';\n    }\n  }\n  if (cur && lines.length < maxLines) {\n    lines.push(cur);\n  }\n\
+      \  if (i < words.length && lines.length === maxLines) {\n    lines[maxLines - 1] = trunc(lines[maxLines - 1] + ' ' +\
+      \ words.slice(i).join(' '), maxChars);\n  }\n  return lines;\n};\n\nconst statusRaw = (s('status')?.state || 'unknown').toLowerCase();\n\
       const linkObj = s('base_link');\nconst linkRaw = (linkObj?.state || 'unknown').toLowerCase();\nconst linkMode = validStr(linkObj?.attributes?.mode)\
       \ ? String(linkObj.attributes.mode).trim().toUpperCase() : '';\nconst standbyOn = b('standby')?.state === 'on' || linkObj?.attributes?.standby\
       \ === true;\nconst readOnlyOn = b('read_only_on_robot')?.state === 'on';\n\nconst baseLinkLabel = validStr(linkObj?.attributes?.label)\

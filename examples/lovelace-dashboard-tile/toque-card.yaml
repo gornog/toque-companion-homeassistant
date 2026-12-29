@@ -101,22 +101,27 @@ elements:
       Waiting\", \"wait_sub\": \"Selected on robot screen\", \"last_prefix\": \"Last activity: \", \"last_badge\": \"History\"\
       , \"last_sub\": \"Previous session ended\", \"fault_default\": \"Fault detected\", \"phase_prefix\": \"Phase \", \"\
       btn_pause\": \"Pause\", \"btn_stop\": \"Stop\", \"btn_tare\": \"Tare\", \"btn_resume\": \"Resume\", \"btn_clear\": \"\
-      Clear\", \"btn_skip\": \"Skip preheat\", \"btn_stop_recipe\": \"Stop recipe\"};\nconst s = k => states['sensor.' + P\
-      \ + k];\nconst b = k => states['binary_sensor.' + P + k];\nconst e = k => states['event.' + P + k];\nconst img = k =>\
-      \ states['image.' + P + k];\nconst validStr = v => typeof v === 'string' && v.trim() !== '' && !['unknown', 'unavailable',\
-      \ 'none', 'null'].includes(v.trim().toLowerCase());\nconst num = obj => {\n  const raw = obj?.state;\n  const n = Number(raw);\n\
-      \  return typeof raw === 'string' && raw.trim() !== '' && Number.isFinite(n) ? n : null;\n};\nconst esc = v => String(v\
-      \ ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;').replace(/'/g, '&#39;');\n\
-      const trunc = (v, n) => { const t = String(v ?? '').trim(); return t.length > n ? t.slice(0, n - 1) + '…' : t; };\n\
-      const wrapLines = (text, maxChars, maxLines) => {\n  const words = String(text ?? '').trim().split(/\\s+/).filter(Boolean);\n\
-      \  if (!words.length) return [];\n  const lines = [];\n  let cur = '';\n  let i = 0;\n  while (i < words.length && lines.length\
-      \ < maxLines) {\n    const w = words[i];\n    const next = cur ? cur + ' ' + w : w;\n    if (next.length <= maxChars)\
-      \ {\n      cur = next;\n      i++;\n    } else if (!cur) {\n      lines.push(trunc(w, maxChars));\n      i++;\n    }\
-      \ else {\n      lines.push(cur);\n      cur = '';\n    }\n  }\n  if (cur && lines.length < maxLines) {\n    lines.push(cur);\n\
-      \  }\n  if (i < words.length && lines.length === maxLines) {\n    lines[maxLines - 1] = trunc(lines[maxLines - 1] +\
-      \ ' ' + words.slice(i).join(' '), maxChars);\n  }\n  return lines;\n};\n\nconst statusRaw = (s('status')?.state || 'unknown').toLowerCase();\n\
-      const linkObj = s('base_link');\nconst linkRaw = (linkObj?.state || 'unknown').toLowerCase();\nconst linkMode = validStr(linkObj?.attributes?.mode)\
-      \ ? String(linkObj.attributes.mode).trim().toUpperCase() : '';\nconst standbyOn = b('standby')?.state === 'on' || linkObj?.attributes?.standby\
+      Clear\", \"btn_skip\": \"Skip preheat\", \"btn_stop_recipe\": \"Stop recipe\", \"drawer_title_active\": \"Active guided\
+      \ recipe\", \"drawer_title_wait\": \"Waiting on robot screen\", \"drawer_title_preheat\": \"Steaming preheat in progress\"\
+      , \"preheat_banner\": \"Steaming preheat active — countdown begins at boiling (95 °C, max 10 min).\", \"weigh_lbl\"\
+      : \"Weighing target\", \"photo_ready\": \"Photo ready\", \"lock_note\": \"Controls locked on robot screen\", \"btn_remove_wait\"\
+      : \"Remove waiting\", \"btn_stop_recipe_long\": \"Stop recipe\", \"btn_skip_long\": \"Skip preheat\"};\nconst s = k\
+      \ => states['sensor.' + P + k];\nconst b = k => states['binary_sensor.' + P + k];\nconst e = k => states['event.' +\
+      \ P + k];\nconst img = k => states['image.' + P + k];\nconst validStr = v => typeof v === 'string' && v.trim() !== ''\
+      \ && !['unknown', 'unavailable', 'none', 'null'].includes(v.trim().toLowerCase());\nconst num = obj => {\n  const raw\
+      \ = obj?.state;\n  const n = Number(raw);\n  return typeof raw === 'string' && raw.trim() !== '' && Number.isFinite(n)\
+      \ ? n : null;\n};\nconst esc = v => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"\
+      /g, '&quot;').replace(/'/g, '&#39;');\nconst trunc = (v, n) => { const t = String(v ?? '').trim(); return t.length >\
+      \ n ? t.slice(0, n - 1) + '…' : t; };\nconst wrapLines = (text, maxChars, maxLines) => {\n  const words = String(text\
+      \ ?? '').trim().split(/\\s+/).filter(Boolean);\n  if (!words.length) return [];\n  const lines = [];\n  let cur = '';\n\
+      \  let i = 0;\n  while (i < words.length && lines.length < maxLines) {\n    const w = words[i];\n    const next = cur\
+      \ ? cur + ' ' + w : w;\n    if (next.length <= maxChars) {\n      cur = next;\n      i++;\n    } else if (!cur) {\n\
+      \      lines.push(trunc(w, maxChars));\n      i++;\n    } else {\n      lines.push(cur);\n      cur = '';\n    }\n \
+      \ }\n  if (cur && lines.length < maxLines) {\n    lines.push(cur);\n  }\n  if (i < words.length && lines.length ===\
+      \ maxLines) {\n    lines[maxLines - 1] = trunc(lines[maxLines - 1] + ' ' + words.slice(i).join(' '), maxChars);\n  }\n\
+      \  return lines;\n};\n\nconst statusRaw = (s('status')?.state || 'unknown').toLowerCase();\nconst linkObj = s('base_link');\n\
+      const linkRaw = (linkObj?.state || 'unknown').toLowerCase();\nconst linkMode = validStr(linkObj?.attributes?.mode) ?\
+      \ String(linkObj.attributes.mode).trim().toUpperCase() : '';\nconst standbyOn = b('standby')?.state === 'on' || linkObj?.attributes?.standby\
       \ === true;\nconst readOnlyOn = b('read_only_on_robot')?.state === 'on';\n\nconst baseLinkLabel = validStr(linkObj?.attributes?.label)\
       \ ? linkObj.attributes.label :\n  ({ready: T.link_ready, arming: T.link_arming, lost: T.link_lost, offline: T.link_offline}[linkRaw]\
       \ || T.link_unknown);\nconst linkLabel = standbyOn ? T.link_sleep : baseLinkLabel;\nconst linkPillText = linkMode ?\

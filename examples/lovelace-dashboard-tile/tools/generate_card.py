@@ -114,6 +114,16 @@ I18N = {
         'btn_clear': 'Clear',
         'btn_skip': 'Skip preheat',
         'btn_stop_recipe': 'Stop recipe',
+        'drawer_title_active': 'Active guided recipe',
+        'drawer_title_wait': 'Waiting on robot screen',
+        'drawer_title_preheat': 'Steaming preheat in progress',
+        'preheat_banner': 'Steaming preheat active — countdown begins at boiling (95 °C, max 10 min).',
+        'weigh_lbl': 'Weighing target',
+        'photo_ready': 'Photo ready',
+        'lock_note': 'Controls locked on robot screen',
+        'btn_remove_wait': 'Remove waiting',
+        'btn_stop_recipe_long': 'Stop recipe',
+        'btn_skip_long': 'Skip preheat',
     },
     'fr': {
         'title': 'Monsieur Cuisine Connect · Toque',
@@ -215,6 +225,16 @@ I18N = {
         'btn_clear': 'OK',
         'btn_skip': 'Passer préch.',
         'btn_stop_recipe': 'Arrêter',
+        'drawer_title_active': 'Recette guidée en cours',
+        'drawer_title_wait': 'En attente sur l’écran du robot',
+        'drawer_title_preheat': 'Préchauffage vapeur en cours',
+        'preheat_banner': 'Préchauffage vapeur en cours — le décompte démarre à ébullition (95 °C, 10 min max).',
+        'weigh_lbl': 'Pesée cible',
+        'photo_ready': 'Photo dispo',
+        'lock_note': 'Commandes verrouillées sur le robot',
+        'btn_remove_wait': 'Retirer l’attente',
+        'btn_stop_recipe_long': 'Arrêter la recette',
+        'btn_skip_long': 'Passer le préchauffage',
     },
 }
 
@@ -274,8 +294,61 @@ def screen_box(x0: float, y0: float, x1: float, y1: float) -> tuple[str, str, st
     return f'{cx:.4f}%', f'{cy:.4f}%', f'{w:.4f}%', f'{h:.4f}%'
 
 
-def build_screen_js(prefix: str, lang: str) -> str:
+def build_screen_js(prefix: str, lang: str, layout: str = 'A') -> str:
     t_json = json.dumps(I18N[lang], ensure_ascii=False)
+    if layout not in ('A', 'B'):
+        raise ValueError(f'Unsupported layout: {layout}')
+    is_b = layout == 'B'
+    card_comment = (
+        '// Classic Layout B cards end at y=406 above the compact context bar (y=420..508)'
+        if is_b
+        else '// Telemetry cards always end at y=330 so the expanded Layout A context card (y=342..510) never overlaps'
+    )
+    card_h_expr = 'const cardH = hasFault ? 312 : 332;' if is_b else 'const cardH = hasFault ? 236 : 256;'
+    dur_badge_y_expr = 'const durBadgeY = cardY + 186;' if is_b else 'const durBadgeY = cardY + 148;'
+    val_y = 120 if is_b else 98
+    sub_y = 158 if is_b else 128
+    val_size = '56' if is_b else '48'
+    sub_size = '16.5' if is_b else '15.5'
+    ctx_geom_js = (
+        """// Classic compact Layout B context bar (x=24..682, y=420..508)
+const ctxY = 420;
+const ctxH = 88;"""
+        if is_b
+        else """// Expanded Layout A recipe preview & context card (x=24..682, y=342..510)
+const ctxY = 342;
+const ctxH = 168;"""
+    )
+    ro_pill_js = (
+        """// Read-only pill sits bottom-right of the compact context bar; Step X/Y badge stays top-right
+const readOnlyPill = readOnlyOn
+  ? `<rect x="532" y="472" width="136" height="28" rx="14" fill="rgba(255,193,77,0.16)" stroke="#FFC14D" stroke-width="1.3"/>
+     <text x="600" y="490" text-anchor="middle" fill="#FFC14D" font-size="12" font-weight="700" font-family="sans-serif">🔒 ${esc(trunc(T.lock_chip, 14))}</text>`
+  : '';"""
+        if is_b
+        else """// Bottom-right mutually exclusive slot (x=532..668, y=462..494):
+// Read-only badge renders here when locked; otherwise the slot hosts the Full-mode Stop recipe button overlay
+const readOnlyPill = readOnlyOn
+  ? `<rect x="532" y="462" width="136" height="32" rx="16" fill="rgba(255,193,77,0.16)" stroke="#FFC14D" stroke-width="1.3"/>
+     <text x="600" y="483" text-anchor="middle" fill="#FFC14D" font-size="12.5" font-weight="700" font-family="sans-serif">🔒 ${esc(trunc(T.lock_chip, 14))}</text>`
+  : '';"""
+    )
+    ctx_svg_block = (
+        """<rect x="24" y="${ctxY}" width="658" height="${ctxH}" rx="16" fill="#131D2E" stroke="#2A3A55" stroke-width="1.5"/>
+<text x="42" y="${ctxY + 34}" fill="#F3F5F9" font-size="18.5" font-weight="700" font-family="sans-serif">${esc(trunc(ctxLine1, 36))}</text>
+${ctxBadge ? `<rect x="518" y="${ctxY + 14}" width="150" height="28" rx="14" fill="${ctxBadgeBg}" stroke="${ctxBadgeColor}" stroke-width="1.1"/><text x="593" y="${ctxY + 33}" text-anchor="middle" fill="${ctxBadgeColor}" font-size="12.5" font-weight="700" font-family="sans-serif">${esc(ctxBadge)}</text>` : ''}
+<text x="42" y="${ctxY + 66}" fill="#9CA8BC" font-size="14.5" font-family="sans-serif">${esc(trunc((recipeName && validStr(curStepAttrs.machine_summary)) ? curStepAttrs.machine_summary : ctxBody, readOnlyOn ? 44 : 64))}</text>
+${readOnlyPill}"""
+        if is_b
+        else """<rect x="24" y="${ctxY}" width="658" height="${ctxH}" rx="18" fill="#131D2E" stroke="#2A3A55" stroke-width="1.5"/>
+${photoSvg}
+<text x="${tx}" y="${ctxY + 38}" fill="#F3F5F9" font-size="19" font-weight="700" font-family="sans-serif">${esc(trunc(ctxLine1, titleMax))}</text>
+${ctxBadge ? `<rect x="518" y="${ctxY + 14}" width="150" height="28" rx="14" fill="${ctxBadgeBg}" stroke="${ctxBadgeColor}" stroke-width="1.1"/><text x="593" y="${ctxY + 33}" text-anchor="middle" fill="${ctxBadgeColor}" font-size="12.5" font-weight="700" font-family="sans-serif">${esc(ctxBadge)}</text>` : ''}
+${bodyLines[0] ? `<text x="${tx}" y="${ctxY + 70}" fill="#C7D2E2" font-size="14" font-family="sans-serif">${esc(bodyLines[0])}</text>` : ''}
+${bodyLines[1] ? `<text x="${tx}" y="${ctxY + 92}" fill="#9CA8BC" font-size="14" font-family="sans-serif">${esc(bodyLines[1])}</text>` : ''}
+${chipsSvg}
+${readOnlyPill}"""
+    )
     return """[[[
 const P = """ + json.dumps(prefix) + """;
 const T = """ + t_json + """;
@@ -492,10 +565,10 @@ const faultBanner = hasFault ? `<g>
   <text x="40" y="80" fill="#FFD6D8" font-size="13" font-weight="600" font-family="sans-serif">⚠ ${esc(trunc(faultText || T.fault_default, 60))}${faultCode !== null ? ' (' + esc(faultCode) + ')' : ''}</text>
 </g>` : '';
 
-// Telemetry cards always end at y=330 so the expanded Layout A context card (y=342..510) never overlaps
+""" + card_comment + """
 const cardY = hasFault ? 94 : 74;
-const cardH = hasFault ? 236 : 256;
-const durBadgeY = cardY + 148;
+""" + card_h_expr + """
+""" + dur_badge_y_expr + """
 const durBadge = preheatOn
   ? `<rect x="38" y="${durBadgeY}" width="182" height="28" rx="14" fill="rgba(255,193,77,0.18)" stroke="#FFC14D" stroke-width="1.2"/>
      <text x="129" y="${durBadgeY + 19}" text-anchor="middle" fill="#FFC14D" font-size="12" font-weight="700" font-family="sans-serif">▲ ${esc(T.preheat_badge)}</text>`
@@ -522,9 +595,7 @@ const standbyChip = standbyOn
      <text x="344" y="41" text-anchor="middle" fill="#B6C2D6" font-size="13.5" font-weight="600" font-family="sans-serif">☾ ${esc(T.st_standby)}</text>`
   : '';
 
-// Expanded Layout A recipe preview & context card (x=24..682, y=342..510)
-const ctxY = 342;
-const ctxH = 168;
+""" + ctx_geom_js + """
 let ctxLine1 = T.title;
 let ctxBody = T.idle_sub;
 let ctxBadge = '';
@@ -617,12 +688,7 @@ const chipsSvg = ctxChips.slice(0, 3).map(label => {
   return svg;
 }).join('');
 
-// Bottom-right mutually exclusive slot (x=532..668, y=462..494):
-// Read-only badge renders here when locked; otherwise the slot hosts the Full-mode Stop recipe button overlay
-const readOnlyPill = readOnlyOn
-  ? `<rect x="532" y="462" width="136" height="32" rx="16" fill="rgba(255,193,77,0.16)" stroke="#FFC14D" stroke-width="1.3"/>
-     <text x="600" y="483" text-anchor="middle" fill="#FFC14D" font-size="12.5" font-weight="700" font-family="sans-serif">🔒 ${esc(trunc(T.lock_chip, 14))}</text>`
-  : '';
+""" + ro_pill_js + """
 
 const pills = [
   [T.pill_lid, lidOpen ? T.pill_lid_open : T.pill_lid_closed, lidOpen ? '#FFC14D' : '#3DDC97', 24],
@@ -670,21 +736,21 @@ ${faultBanner}
 <circle cx="48" cy="${cardY + 32}" r="8.5" fill="none" stroke="${preheatOn ? '#FFC14D' : '#FF8A3D'}" stroke-width="2"/>
 <path d="M48 ${cardY + 27} v5 l3.5 2" fill="none" stroke="${preheatOn ? '#FFC14D' : '#FF8A3D'}" stroke-width="2" stroke-linecap="round"/>
 <text x="66" y="${cardY + 38}" fill="#9CA8BC" font-size="15.5" font-weight="700" letter-spacing="0.8" font-family="sans-serif">${esc(T.lbl_dur)}</text>
-<text x="42" y="${cardY + 98}" fill="#F3F5F9" font-size="48" font-weight="300" font-family="sans-serif">${esc(durText)}</text>
-<text x="42" y="${cardY + 128}" fill="${preheatOn ? '#FFC14D' : '#9CA8BC'}" font-size="15.5" font-family="sans-serif">${esc(endText)}</text>
+<text x="42" y="${cardY + """ + str(val_y) + """}" fill="#F3F5F9" font-size=\"""" + val_size + """\" font-weight="300" font-family="sans-serif">${esc(durText)}</text>
+<text x="42" y="${cardY + """ + str(sub_y) + """}" fill="${preheatOn ? '#FFC14D' : '#9CA8BC'}" font-size=\"""" + sub_size + """\" font-family="sans-serif">${esc(endText)}</text>
 ${durBadge}
 
 <rect x="248" y="${cardY}" width="210" height="${cardH}" rx="20" fill="#131D2E" stroke="${tempStroke}" stroke-width="${tempStrokeW}"/>
 <text x="270" y="${cardY + 38}" fill="#9CA8BC" font-size="15" font-weight="700" letter-spacing="0.6" font-family="sans-serif">${esc(T.lbl_temp)}</text>
-<text x="266" y="${cardY + 98}" fill="#F3F5F9" font-size="48" font-weight="300" font-family="sans-serif">${esc(targetText)}</text>
-<text x="266" y="${cardY + 128}" fill="${targetSubColor}" font-size="15.5" font-weight="${heaterOn || hotOn ? '600' : '400'}" font-family="sans-serif">${esc(targetSub)}</text>
+<text x="266" y="${cardY + """ + str(val_y) + """}" fill="#F3F5F9" font-size=\"""" + val_size + """\" font-weight="300" font-family="sans-serif">${esc(targetText)}</text>
+<text x="266" y="${cardY + """ + str(sub_y) + """}" fill="${targetSubColor}" font-size=\"""" + sub_size + """\" font-weight="${heaterOn || hotOn ? '600' : '400'}" font-family="sans-serif">${esc(targetSub)}</text>
 <rect x="266" y="${cardY + cardH - 48}" width="174" height="36" rx="14" fill="${heaterOn ? 'rgba(255,138,61,0.18)' : '#1A2639'}" stroke="${heaterOn ? '#FF8A3D' : '#2A3A55'}"/>
 <text x="353" y="${cardY + cardH - 24}" text-anchor="middle" fill="${heaterOn ? '#FF8A3D' : '#9CA8BC'}" font-size="15" font-weight="600" font-family="sans-serif">${esc(heaterOn ? T.heat_on : T.heat_off)}</text>
 
 <rect x="472" y="${cardY}" width="210" height="${cardH}" rx="20" fill="#131D2E" stroke="${spdStroke}" stroke-width="${spdStrokeW}"/>
 <text x="494" y="${cardY + 38}" fill="#9CA8BC" font-size="15.5" font-weight="700" letter-spacing="0.8" font-family="sans-serif">${esc(T.lbl_spd)}</text>
-<text x="490" y="${cardY + 98}" fill="#F3F5F9" font-size="48" font-weight="300" font-family="sans-serif">${esc(speedDisplay)}</text>
-<text x="490" y="${cardY + 128}" fill="${speedSubColor}" font-size="15.5" font-weight="${motorOn ? '600' : '400'}" font-family="sans-serif">${esc(speedDesc)}</text>
+<text x="490" y="${cardY + """ + str(val_y) + """}" fill="#F3F5F9" font-size=\"""" + val_size + """\" font-weight="300" font-family="sans-serif">${esc(speedDisplay)}</text>
+<text x="490" y="${cardY + """ + str(sub_y) + """}" fill="${speedSubColor}" font-size=\"""" + sub_size + """\" font-weight="${motorOn ? '600' : '400'}" font-family="sans-serif">${esc(speedDesc)}</text>
 <rect x="490" y="${cardY + cardH - 88}" width="174" height="34" rx="17" fill="${reverseOn ? '#FF8A3D' : '#1A2639'}" stroke="${reverseOn ? '#FF8A3D' : '#2A3A55'}"/>
 <text x="577" y="${cardY + cardH - 66}" text-anchor="middle" fill="${reverseOn ? '#070E1B' : '#F3F5F9'}" font-size="14.5" font-weight="600" font-family="sans-serif">${esc(reverseOn ? T.dir_rev : T.dir_fwd)}</text>
 <rect x="490" y="${cardY + cardH - 46}" width="174" height="34" rx="17" fill="#1A2639" stroke="#2A3A55"/>
@@ -703,14 +769,7 @@ ${rpmReadout ? `<text x="850" y="360" text-anchor="middle" fill="${rpmColor}" fo
 <text x="850" y="414" text-anchor="middle" fill="#F3F5F9" font-size="22" font-weight="400" font-family="sans-serif">${esc(T.scale_lbl)} : ${esc(weightText)}</text>
 <text x="850" y="442" text-anchor="middle" fill="${scaleColor}" font-size="15" font-weight="600" font-family="sans-serif">${esc(scaleTag)}</text>
 
-<rect x="24" y="${ctxY}" width="658" height="${ctxH}" rx="18" fill="#131D2E" stroke="#2A3A55" stroke-width="1.5"/>
-${photoSvg}
-<text x="${tx}" y="${ctxY + 38}" fill="#F3F5F9" font-size="19" font-weight="700" font-family="sans-serif">${esc(trunc(ctxLine1, titleMax))}</text>
-${ctxBadge ? `<rect x="518" y="${ctxY + 14}" width="150" height="28" rx="14" fill="${ctxBadgeBg}" stroke="${ctxBadgeColor}" stroke-width="1.1"/><text x="593" y="${ctxY + 33}" text-anchor="middle" fill="${ctxBadgeColor}" font-size="12.5" font-weight="700" font-family="sans-serif">${esc(ctxBadge)}</text>` : ''}
-${bodyLines[0] ? `<text x="${tx}" y="${ctxY + 70}" fill="#C7D2E2" font-size="14" font-family="sans-serif">${esc(bodyLines[0])}</text>` : ''}
-${bodyLines[1] ? `<text x="${tx}" y="${ctxY + 92}" fill="#9CA8BC" font-size="14" font-family="sans-serif">${esc(bodyLines[1])}</text>` : ''}
-${chipsSvg}
-${readOnlyPill}
+""" + ctx_svg_block + """
 
 ${pillsSvg}
 </svg>`;
@@ -952,17 +1011,407 @@ def build_card(prefix: str = 'monsieur_cuisine_connect_', lang: str = 'en', asse
     }
 
 
+def build_drawer_js(prefix: str, lang: str) -> str:
+    t_json = json.dumps(I18N[lang], ensure_ascii=False)
+    return """[[[
+const P = """ + json.dumps(prefix) + """;
+const T = """ + t_json + """;
+const s = k => states['sensor.' + P + k];
+const b = k => states['binary_sensor.' + P + k];
+const img = k => states['image.' + P + k];
+const validStr = v => typeof v === 'string' && v.trim() !== '' && !['unknown', 'unavailable', 'none', 'null'].includes(v.trim().toLowerCase());
+const num = obj => {
+  const raw = obj?.state;
+  const n = Number(raw);
+  return typeof raw === 'string' && raw.trim() !== '' && Number.isFinite(n) ? n : null;
+};
+const esc = v => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+
+const readOnlyOn = b('read_only_on_robot')?.state === 'on';
+const preheatOn = b('preheating')?.state === 'on' || s('program')?.attributes?.preheating === true;
+const weight = num(s('weight'));
+
+const recipeObj = s('current_recipe');
+const recipeName = validStr(recipeObj?.state) ? recipeObj.state : '';
+const recipeAttrs = recipeObj?.attributes || {};
+const recipeSuspended = recipeAttrs.suspended === true;
+const stepLabel = validStr(s('step')?.state) ? s('step').state : '';
+const curStepObj = s('current_step');
+const curStepAttrs = curStepObj?.attributes || {};
+const curStepText = validStr(curStepAttrs.text) ? curStepAttrs.text : validStr(curStepObj?.state) ? curStepObj.state : '';
+
+const waitObj = s('waiting_recipe');
+const waitName = validStr(waitObj?.state) ? waitObj.state : '';
+const waitAttrs = waitObj?.attributes || {};
+
+const recipeImgObj = img('recipe_photo');
+const recipeImgUrl = (validStr(recipeImgObj?.state) && validStr(recipeImgObj?.attributes?.entity_picture)) ? recipeImgObj.attributes.entity_picture : '';
+const recipeImgSrc = recipeImgObj?.attributes?.source || '';
+
+const isSession = !!recipeName;
+const title = isSession ? recipeName : waitName;
+const sourceLabel = isSession
+  ? (recipeSuspended ? T.src_suspended : (recipeImgSrc === 'waiting' ? T.src_waiting : T.src_session))
+  : T.src_waiting;
+const drawerLabel = preheatOn
+  ? T.drawer_title_preheat
+  : (isSession ? T.drawer_title_active : T.drawer_title_wait);
+
+// Keep Step X/Y badge visible even when robot-side read-only lock is active
+const badgeText = isSession
+  ? (stepLabel ? `${T.step_prefix}${stepLabel}` : T.recipe_lbl)
+  : T.wait_badge;
+const accent = (preheatOn || readOnlyOn)
+  ? '#FFC14D'
+  : (isSession ? '#FF8A3D' : '#5CC8FF');
+
+const bodyText = isSession
+  ? (curStepText || (validStr(curStepAttrs.weigh_label) ? curStepAttrs.weigh_label : (validStr(recipeAttrs.waiting_for) ? T.recipe_wait + recipeAttrs.waiting_for : T.recipe_sub)))
+  : T.wait_sub;
+
+const chips = [];
+if (isSession) {
+  if (recipeSuspended) chips.push(T.suspended_chip);
+  if (typeof recipeAttrs.servings === 'number' && recipeAttrs.servings > 0) chips.push(`${recipeAttrs.servings} ${T.serv_unit}`);
+  if (typeof recipeAttrs.step_count === 'number' && recipeAttrs.step_count > 0) chips.push(`${recipeAttrs.step_count} ${T.steps_unit}`);
+  if (validStr(recipeAttrs.waiting_for)) chips.push(recipeAttrs.waiting_for);
+  if (validStr(curStepAttrs.machine_summary)) chips.push(curStepAttrs.machine_summary);
+} else {
+  if (typeof waitAttrs.servings === 'number' && waitAttrs.servings > 0) chips.push(`${waitAttrs.servings} ${T.serv_unit}`);
+  if (typeof waitAttrs.step_count === 'number' && waitAttrs.step_count > 0) chips.push(`${waitAttrs.step_count} ${T.steps_unit}`);
+  if (typeof waitAttrs.total_minutes === 'number' && waitAttrs.total_minutes > 0) chips.push(`${waitAttrs.total_minutes} ${T.min_unit}`);
+  if (waitAttrs.has_image === true || recipeImgUrl) chips.push(T.photo_ready);
+}
+
+const weighTarget = (isSession && typeof curStepAttrs.weigh_grams === 'number' && Number.isFinite(curStepAttrs.weigh_grams) && curStepAttrs.weigh_grams > 0)
+  ? Math.round(curStepAttrs.weigh_grams)
+  : 0;
+const weighedVal = (typeof curStepAttrs.weighed_grams === 'number' && Number.isFinite(curStepAttrs.weighed_grams))
+  ? Math.max(0, Math.round(curStepAttrs.weighed_grams))
+  : (weight !== null ? Math.max(0, Math.round(weight)) : 0);
+const weighPct = weighTarget > 0 ? Math.max(0, Math.min(100, Math.round((weighedVal / weighTarget) * 100))) : 0;
+
+const preheatHtml = preheatOn
+  ? `<div style="border-radius:8px;padding:8px 12px;font-size:12.5px;font-weight:600;background:rgba(255,193,77,0.14);color:#FFD980;border:1px solid rgba(255,193,77,0.4);">▲ ${esc(T.preheat_banner)}</div>`
+  : '';
+
+const weighHtml = weighTarget > 0
+  ? `<div style="display:flex;flex-direction:column;gap:4px;">
+      <div style="display:flex;justify-content:space-between;font-size:12px;color:#9CA8BC;">
+        <span>${esc(validStr(curStepAttrs.weigh_label) ? curStepAttrs.weigh_label : T.weigh_lbl)}</span>
+        <span style="font-family:monospace;font-weight:700;color:#3DDC97;">${weighedVal} / ${weighTarget} g (${weighPct}%)</span>
+      </div>
+      <div style="width:100%;height:8px;border-radius:999px;background:#223048;overflow:hidden;">
+        <div style="height:100%;width:${weighPct}%;border-radius:999px;background:linear-gradient(90deg,#3DDC97,#5CC8FF);"></div>
+      </div>
+    </div>`
+  : '';
+
+const chipsHtml = chips.map(c =>
+  `<span style="padding:4px 10px;border-radius:999px;font-size:12px;font-weight:600;background:#1A2639;color:#CBD5E1;border:1px solid #2A3A55;">${esc(c)}</span>`
+).join('');
+
+const lockHtml = readOnlyOn
+  ? `<span style="padding:4px 10px;border-radius:999px;font-size:12px;font-weight:700;background:rgba(255,193,77,0.16);color:#FFC14D;border:1px solid rgba(255,193,77,0.55);">🔒 ${esc(T.lock_note)}</span>`
+  : '';
+
+const photoTag = recipeImgUrl
+  ? `<img src="${esc(recipeImgUrl)}" alt="${esc(title)}" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block;" onerror="this.style.display='none'" />`
+  : '';
+
+return `<div style="display:flex;flex-wrap:wrap;gap:16px;align-items:stretch;text-align:left;color:#F3F5F9;font-family:sans-serif;width:100%;box-sizing:border-box;">
+  <div style="flex:0 0 210px;max-width:100%;aspect-ratio:4/3;border-radius:12px;overflow:hidden;position:relative;background:#1A2639;border:1.5px solid ${accent}88;display:flex;align-items:center;justify-content:center;">
+    <svg viewBox="0 0 64 64" width="54" height="54" fill="none" stroke="#3B4D6B" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M18 36 v14 h28 v-14"/>
+      <path d="M16 36 a11 11 0 1 1 9 -18 a13 13 0 0 1 18 0 a11 11 0 1 1 5 18 z"/>
+    </svg>
+    ${photoTag}
+    <span style="position:absolute;top:8px;left:8px;padding:2px 9px;border-radius:999px;font-size:11.5px;font-weight:700;background:rgba(7,14,27,0.84);color:#F3F5F9;">${esc(sourceLabel)}</span>
+  </div>
+  <div style="flex:1 1 260px;min-width:0;display:flex;flex-direction:column;justify-content:space-between;gap:10px;">
+    <div style="display:flex;flex-direction:column;gap:6px;">
+      <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;">
+        <span style="font-size:11.5px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:#9CA8BC;">${esc(drawerLabel)}</span>
+        <span style="padding:3px 11px;border-radius:999px;font-size:12px;font-weight:700;background:${accent}28;color:${accent};border:1px solid ${accent}66;">${esc(badgeText)}</span>
+      </div>
+      <div style="font-size:18px;font-weight:700;color:#F3F5F9;line-height:1.25;">${esc(title)}</div>
+      <div style="font-size:13.5px;color:#C7D2E2;line-height:1.45;white-space:normal;">${esc(bodyText)}</div>
+    </div>
+    ${preheatHtml}
+    ${weighHtml}
+    <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding-top:2px;">
+      <div style="display:flex;flex-wrap:wrap;gap:6px;">${chipsHtml}</div>
+      ${lockHtml}
+    </div>
+  </div>
+</div>`;
+]]]"""
+
+
+def build_layout_b_card(prefix: str = 'monsieur_cuisine_connect_', lang: str = 'en', asset_base: str = '/local/toque') -> dict:
+    asset_base = asset_base.rstrip('/')
+    t = I18N[lang]
+    entities = make_entities(prefix)
+    all_entities = list(entities.values())
+
+    def dock_overlay_svg(label: str, icon_key: str, bg: str, fg: str, bd: str) -> str:
+        icon_svg = BUTTON_ICONS[icon_key].replace('${fg}', fg)
+        return (
+            f'[[[\nreturn `<svg viewBox="0 0 84 68" width="100%" height="100%" preserveAspectRatio="xMidYMid meet" '
+            f'xmlns="http://www.w3.org/2000/svg" role="img" aria-label="{label}">\n'
+            f'<rect x="2" y="2" width="80" height="64" rx="18" fill="{bg}" stroke="{bd}" stroke-width="2"/>\n'
+            f'{icon_svg}\n'
+            f'<text x="42" y="56" text-anchor="middle" fill="{fg}" font-size="17" font-weight="700" font-family="sans-serif">{label}</text>\n'
+            f'</svg>`;\n]]]'
+        )
+
+    skip_svg = (
+        f'[[[\nreturn `<svg viewBox="0 0 178 36" width="100%" height="100%" preserveAspectRatio="xMidYMid meet" '
+        f'xmlns="http://www.w3.org/2000/svg" role="img" aria-label="{t["btn_skip"]}">\n'
+        f'<rect x="1.5" y="1.5" width="175" height="33" rx="16.5" fill="#FFC14D" stroke="#FFD980" stroke-width="1.5"/>\n'
+        f'<path d="M22 12 l8 6 l-8 6 z M30 12 l8 6 l-8 6 z" fill="#070E1B"/>\n'
+        f'<text x="98" y="23" text-anchor="middle" fill="#070E1B" font-size="14" font-weight="700" font-family="sans-serif">{t["btn_skip"]}</text>\n'
+        f'</svg>`;\n]]]'
+    )
+
+    frame_elements = [
+        {
+            'type': 'custom:button-card',
+            'entity': entities['status'],
+            'name': 'Monsieur Cuisine Connect Toque screen',
+            'show_name': False,
+            'show_icon': False,
+            'triggers_update': all_entities,
+            'update_timer': '30s',
+            'tap_action': {'action': 'none'},
+            'hold_action': {'action': 'none'},
+            'style': {
+                'left': f"{SCREEN_RECT['left']:.4f}%",
+                'top': f"{SCREEN_RECT['top']:.4f}%",
+                'width': f"{SCREEN_RECT['width']:.4f}%",
+                'height': f"{SCREEN_RECT['height']:.4f}%",
+                'transform-origin': '0 0',
+                'transform': 'none',
+                'z-index': 14,
+                'pointer-events': 'none',
+            },
+            'styles': {
+                'card': [
+                    {'background': '#070E1B'},
+                    {'border': '0'},
+                    {'border-radius': '4px'},
+                    {'box-shadow': 'none'},
+                    {'padding': '0'},
+                    {'height': '100%'},
+                    {'overflow': 'hidden'},
+                ],
+                'grid': [{'display': 'block'}, {'height': '100%'}],
+                'custom_fields': {'screen': [{'width': '100%'}, {'height': '100%'}]},
+            },
+            'custom_fields': {'screen': build_screen_js(prefix, lang, layout='B')},
+        },
+        toque_button(entities, 'pause', t['btn_pause'], 716, 488, 800, 558, '#FF8A3D', '#070E1B', '#FF8A3D'),
+        toque_button(entities, 'stop', t['btn_stop'], 808, 488, 892, 558, '#FF5A5F', '#FFFFFF', '#FF5A5F'),
+        toque_button(entities, 'tare', t['btn_tare'], 900, 488, 984, 558, '#223048', '#5CC8FF', '#5CC8FF'),
+        conditional_toque_button(
+            entities, 'resume', t['btn_resume'], 716, 488, 800, 558,
+            dock_overlay_svg(t['btn_resume'], 'resume', '#3DDC97', '#070E1B', '#3DDC97'),
+        ),
+        conditional_toque_button(
+            entities, 'clear', t['btn_clear'], 808, 488, 892, 558,
+            dock_overlay_svg(t['btn_clear'], 'clear', '#223048', '#5CC8FF', '#5CC8FF'),
+        ),
+        conditional_toque_button(
+            entities, 'skip_preheat', t['btn_skip'], 40, 358, 218, 394,
+            skip_svg, extra_triggers=[entities['preheating']],
+        ),
+        screen_hit(entities, asset_base, 'status', 'Toque status', 18, 12, 270, 62),
+        screen_hit(entities, asset_base, 'standby', 'Deep sleep standby', 278, 14, 410, 58),
+        screen_hit(entities, asset_base, 'hot_contents', 'Bowl temperature alert', 424, 14, 566, 58),
+        screen_hit(entities, asset_base, 'lid_open', 'Lid state', 576, 14, 736, 58),
+        screen_hit(entities, asset_base, 'base_link', 'Base link', 746, 14, 1004, 58),
+        screen_hit(entities, asset_base, 'time_remaining', 'Remaining time', 24, 74, 234, 406),
+        screen_hit(entities, asset_base, 'target_temperature', 'Target temperature', 248, 74, 458, 406),
+        screen_hit(entities, asset_base, 'speed_level', 'Speed level', 472, 74, 682, 406),
+        screen_hit(entities, asset_base, 'temperature', 'Measured bowl temperature', 706, 80, 994, 376),
+        screen_hit(entities, asset_base, 'weight', 'Scale weight', 706, 386, 994, 476),
+        screen_hit(entities, asset_base, 'current_recipe', 'Recipe / program context', 24, 420, 526, 508),
+        screen_hit(entities, asset_base, 'read_only', 'Read-only status', 532, 472, 668, 500),
+        screen_hit(entities, asset_base, 'lid_open', 'Lid status pill', 24, 524, 178, 576),
+        screen_hit(entities, asset_base, 'bowl_present', 'Bowl status pill', 192, 524, 346, 576),
+        screen_hit(entities, asset_base, 'motor', 'Motor status pill', 360, 524, 514, 576),
+        screen_hit(entities, asset_base, 'heater', 'Heater status pill', 528, 524, 682, 576),
+    ]
+
+    frame_card = {
+        'type': 'picture-elements',
+        'image': f'{asset_base}/monsieur-cuisine-connect-frame.svg',
+        'elements': frame_elements,
+    }
+
+    drawer_border_js = (
+        f"[[[ const ro = states['{entities['read_only']}']?.state === 'on'; "
+        f"const ph = states['{entities['preheating']}']?.state === 'on'; "
+        f"const hasRec = typeof states['{entities['current_recipe']}']?.state === 'string' "
+        f"&& !['unknown','unavailable',''].includes(states['{entities['current_recipe']}'].state.toLowerCase()); "
+        f"const col = (ro || ph) ? '#FFC14D55' : (hasRec ? '#FF8A3D55' : '#5CC8FF55'); "
+        f"return '1.5px solid ' + col; ]]]"
+    )
+
+    drawer_card = {
+        'type': 'conditional',
+        'conditions': [
+            {
+                'condition': 'or',
+                'conditions': [
+                    {
+                        'condition': 'state',
+                        'entity': entities['current_recipe'],
+                        'state_not': ['unknown', 'unavailable'],
+                    },
+                    {
+                        'condition': 'state',
+                        'entity': entities['waiting_recipe'],
+                        'state_not': ['unknown', 'unavailable'],
+                    },
+                ],
+            }
+        ],
+        'card': {
+            'type': 'custom:button-card',
+            'entity': entities['current_recipe'],
+            'name': 'Monsieur Cuisine Connect Recipe Hero Drawer',
+            'show_name': False,
+            'show_icon': False,
+            'triggers_update': all_entities,
+            'tap_action': {'action': 'more-info', 'entity': entities['recipe_image']},
+            'hold_action': {'action': 'more-info', 'entity': entities['current_recipe']},
+            'styles': {
+                'card': [
+                    {'background': 'linear-gradient(135deg, #131D2E 0%, #0B1424 100%)'},
+                    {'border': drawer_border_js},
+                    {'border-radius': '16px'},
+                    {'padding': '16px'},
+                    {'box-shadow': 'none'},
+                ],
+                'grid': [{'display': 'block'}],
+                'custom_fields': {'hero': [{'width': '100%'}]},
+            },
+            'custom_fields': {'hero': build_drawer_js(prefix, lang)},
+        },
+    }
+
+    def action_pill(name: str, entity: str, tap_action: dict, conditions: list[dict],
+                    bg: str, fg: str, border: str, symbol: str) -> dict:
+        return {
+            'type': 'conditional',
+            'conditions': [
+                {'condition': 'state', 'entity': entities['read_only'], 'state_not': 'on'},
+                *conditions,
+            ],
+            'card': {
+                'type': 'custom:button-card',
+                'entity': entity,
+                'name': f'{symbol} {name}',
+                'show_icon': False,
+                'tap_action': tap_action,
+                'styles': {
+                    'card': [
+                        {'background': bg},
+                        {'color': fg},
+                        {'border': f'1.5px solid {border}'},
+                        {'border-radius': '12px'},
+                        {'padding': '10px 14px'},
+                        {'font-size': '13px'},
+                        {'font-weight': '700'},
+                        {'box-shadow': 'none'},
+                    ],
+                },
+            },
+        }
+
+    actions_card = {
+        'type': 'conditional',
+        'conditions': [
+            {'condition': 'state', 'entity': entities['read_only'], 'state_not': 'on'},
+            {
+                'condition': 'or',
+                'conditions': [
+                    {'condition': 'state', 'entity': entities['skip_preheat'], 'state_not': 'unavailable'},
+                    {'condition': 'state', 'entity': entities['stop_recipe'], 'state_not': 'unavailable'},
+                    {
+                        'condition': 'and',
+                        'conditions': [
+                            {'condition': 'state', 'entity': entities['resume'], 'state_not': ''},
+                            {'condition': 'state', 'entity': entities['waiting_recipe'], 'state_not': ['unknown', 'unavailable']},
+                        ],
+                    },
+                ],
+            },
+        ],
+        'card': {
+            'type': 'horizontal-stack',
+            'cards': [
+                action_pill(
+                    t['btn_skip_long'],
+                    entities['skip_preheat'],
+                    {
+                        'action': 'perform-action',
+                        'perform_action': 'button.press',
+                        'target': {'entity_id': entities['skip_preheat']},
+                    },
+                    [{'condition': 'state', 'entity': entities['skip_preheat'], 'state_not': 'unavailable'}],
+                    '#FFC14D', '#070E1B', '#FFD980', '»',
+                ),
+                action_pill(
+                    t['btn_stop_recipe_long'],
+                    entities['stop_recipe'],
+                    {
+                        'action': 'perform-action',
+                        'perform_action': 'button.press',
+                        'target': {'entity_id': entities['stop_recipe']},
+                    },
+                    [{'condition': 'state', 'entity': entities['stop_recipe'], 'state_not': 'unavailable'}],
+                    'rgba(255,90,95,0.18)', '#FF8084', '#FF5A5F', '■',
+                ),
+                action_pill(
+                    t['btn_remove_wait'],
+                    entities['waiting_recipe'],
+                    {
+                        'action': 'perform-action',
+                        'perform_action': 'toque_companion.remove_waiting_recipe',
+                    },
+                    [
+                        {'condition': 'state', 'entity': entities['resume'], 'state_not': ''},
+                        {'condition': 'state', 'entity': entities['waiting_recipe'], 'state_not': ['unknown', 'unavailable']},
+                    ],
+                    'rgba(92,200,255,0.16)', '#5CC8FF', '#5CC8FF', '✕',
+                ),
+            ],
+        },
+    }
+
+    return {
+        'type': 'vertical-stack',
+        'cards': [frame_card, drawer_card, actions_card],
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description='Generate standalone Toque Companion Lovelace card YAML.')
     parser.add_argument('--prefix', default='monsieur_cuisine_connect_', help='Entity ID prefix after domain (default: monsieur_cuisine_connect_)')
     parser.add_argument('--lang', choices=('en', 'fr'), default='en', help='UI language (default: en)')
+    parser.add_argument('--layout', choices=('A', 'B'), default='A', help='Card layout: A (in-screen preview) or B (frame + hero drawer)')
     parser.add_argument('--asset-base', default='/local/toque', help='Home Assistant /local asset base URL (default: /local/toque)')
     parser.add_argument('--out', help='Output YAML file path (prints to stdout if omitted)')
     args = parser.parse_args()
 
-    card = build_card(prefix=args.prefix, lang=args.lang, asset_base=args.asset_base)
+    if args.layout == 'B':
+        card = build_layout_b_card(prefix=args.prefix, lang=args.lang, asset_base=args.asset_base)
+    else:
+        card = build_card(prefix=args.prefix, lang=args.lang, asset_base=args.asset_base)
     header = (
-        f"# Toque Companion v0.4.0 — Monsieur Cuisine Connect interactive tile ({args.lang}, Layout A)\n"
+        f"# Toque Companion v0.4.0 — Monsieur Cuisine Connect interactive tile ({args.lang}, Layout {args.layout})\n"
         f"# Entity prefix: {args.prefix} | Assets: {args.asset_base.rstrip('/')}/\n"
         f"# Requires: custom:button-card (HACS) and SVG files under /config/www/toque/\n"
     )
